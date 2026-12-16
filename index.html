@@ -202,8 +202,10 @@ const F = [
   {k:'memo', l:'비고', t:'textarea'}
 ];
 const ADM = [
-  {k:'surveyor', l:'조사자'}, {k:'sigungu', l:'시군구'}, {k:'emd', l:'읍면동'}, {k:'ri', l:'리'}, {k:'jibun', l:'지번', keep:false}
+  {k:'surveyor', l:'조사자'}, {k:'sido', l:'시도'}, {k:'sigungu', l:'시군구'}, {k:'emd', l:'읍면동'}, {k:'ri', l:'리'},
+  {k:'jibun', l:'지번', keep:false}, {k:'jimok', l:'지목', keep:false}, {k:'pnu', l:'PNU(필지고유번호)', keep:false}
 ];
+const AK = ['sido', 'sigungu', 'emd', 'ri', 'jibun', 'jimok', 'pnu'];
 const ST = {pos:['양성','#d7261e'], sus:['의심(진단 전)','#f08c00'], neg:['음성','#7d8590'], done:['방제완료','#1f6fd1']};
 const stateOf = r => r.done === '방제완료' ? 'done' : r.diag === '양성(감염)' ? 'pos' : r.diag === '음성' ? 'neg' : 'sus';
 const TC = {'미확인':'#7b3fe4','등록':'#1f6fd1','이상없음':'#7d8590'};
@@ -269,6 +271,44 @@ function fromTM(X, Y) {
   const lng = LON0 + (D - (1 + 2*T1 + C1)*D**3/6 + (5 - 2*C1 + 28*T1 - 3*C1*C1 + 8*EP2 + 24*T1*T1)*D**5/120)/c;
   return {lat: lat*180/Math.PI, lng: lng*180/Math.PI};
 }
+// ───────── 주소·지번 자동 조회 (브이월드 연속지적도, JSONP)
+function jsonp(url, ms = 10000) {
+  return new Promise((res, rej) => {
+    const cb = 'vw' + Date.now() + Math.floor(Math.random()*1e6), s = document.createElement('script');
+    const done = () => { clearTimeout(t); delete window[cb]; s.remove(); };
+    const t = setTimeout(() => { done(); rej(new Error('시간 초과')); }, ms);
+    window[cb] = d => { done(); res(d); };
+    s.onerror = () => { done(); rej(new Error('통신 오류')); };
+    s.src = url + '&callback=' + cb;
+    document.head.appendChild(s);
+  });
+}
+function parseParcel(p) {
+  const pnu = String(p.pnu || ''), t = String(p.addr || '').trim().split(/\s+/).filter(Boolean);
+  while (t.length && /^(산)?[\d-]+$|^산$/.test(t[t.length - 1])) t.pop();
+  const a = {sido: t.shift() || '', sigungu: '', emd: '', ri: '', jibun: '', jimok: '', pnu};
+  const sg = []; while (t.length && /(시|군|구)$/.test(t[0])) sg.push(t.shift());
+  a.sigungu = sg.join(' ');
+  if (t.length && !/리$/.test(t[0])) a.emd = t.shift();
+  if (t.length) a.ri = t.join(' ');
+  if (/^\d{19}$/.test(pnu)) { const b = +pnu.slice(11, 15), s = +pnu.slice(15, 19); a.jibun = (pnu[10] === '2' ? '산 ' : '') + b + (s ? '-' + s : ''); }
+  else a.jibun = (String(p.addr || '').match(/(산\s?)?\d+(-\d+)?$/) || [''])[0];
+  a.jimok = (String(p.jibun || '').match(/[가-힣]+$/) || [''])[0];
+  if (a.jimok === '산') a.jimok = '';
+  return a;
+}
+async function lookupAddr(lat, lng) {
+  const u = 'https://api.vworld.kr/req/data?service=data&request=GetFeature&version=2.0&data=LP_PA_CBND_BUBUN&format=json&size=1&page=1&geometry=false&attribute=true&crs=EPSG:4326'
+    + '&geomFilter=' + encodeURIComponent(`POINT(${lng.toFixed(7)} ${lat.toFixed(7)})`) + '&key=' + encodeURIComponent(S.vkey || '') + '&domain=' + encodeURIComponent(location.origin);
+  const d = await jsonp(u), r = d && d.response;
+  if (!r) throw new Error('응답 없음');
+  if (r.status === 'NOT_FOUND') return null;
+  if (r.status !== 'OK') { const e = new Error((r.error && r.error.text) || r.status); e.api = true; throw e; }
+  const f = r.result && r.result.featureCollection && r.result.featureCollection.features;
+  return f && f.length ? parseParcel(f[0].properties || {}) : null;
+}
+const addrText = a => [a.sigungu, a.emd, a.ri, a.jibun].filter(Boolean).join(' ');
+
 const inKorea = p => p && p.lat > 32 && p.lat < 39.5 && p.lng > 123.5 && p.lng < 132.5;
 
 // 거리·방위
@@ -467,6 +507,7 @@ async function openForm(rec, preset = {}) {
   const v = k => r[k] ?? preset[k] ?? (F.find(f => f.k === k) || {}).d ?? '';
   const photos = rec ? (await photosOf(rec.id)).map(p => ({id: p.id, blob: p.blob, url: URL.createObjectURL(p.blob), takenAt: p.takenAt})) : [];
   cur = {rec, no: rec ? rec.no : nextNo(), photos, removed: [], tgt: preset.tgt || (rec && rec.tgt) || null,
+         edited: new Set((rec && rec.addrEdited) || []), addrPending: !!(rec && rec.addrPending), addrNone: !!(rec && rec.addrNone),
          loc: rec && rec.lat != null ? {lat: rec.lat, lng: rec.lng, acc: rec.acc, src: rec.locSrc} : preset.loc || null};
   const adm = k => r[k] ?? (ADM.find(a => a.k === k).keep === false ? '' : S[k] || '');
   const fl = F.filter(f => !f.g), fa = F.filter(f => f.g === 'a');
@@ -476,15 +517,16 @@ async function openForm(rec, preset = {}) {
     <div class="sbody">
       <div class="box"><h4>위치</h4><div id="fLoc"></div>
         <div class="row"><button type="button" id="fGps">현재 GPS</button><button type="button" id="fAvg">10초 평균</button><button type="button" id="fPick">지도에서</button></div>
-        <p class="note">나무 바로 옆에서 '10초 평균'을 누르면 수관 아래에서도 오차가 줄어듭니다.</p></div>
+        <p class="note">나무 바로 옆에서 '10초 평균'을 누르면 수관 아래에서도 오차가 줄어듭니다.</p>
+        <p id="fAddr" class="note" style="font-weight:600"></p></div>
       <div class="box"><h4>사진</h4><div id="fPh"></div>
         <div class="row"><label class="btn">사진 촬영<input id="fCam" type="file" accept="image/*" capture="environment" hidden></label><label class="btn">앨범에서<input id="fAlb" type="file" accept="image/*" multiple hidden></label></div></div>
       ${before.map(f => fieldHtml(f, v(f.k))).join('')}
       <div class="g2">${fa.map(f => fieldHtml(f, v(f.k))).join('')}</div>
       ${after.map(f => fieldHtml(f, v(f.k))).join('')}
-      <details class="box"${S.sigungu ? '' : ' open'}><summary>행정구역 · 조사자 ${S.emd ? '— ' + esc([adm('emd'), adm('ri')].join(' ')) : ''}</summary>
-        <div class="g2" style="margin-top:10px">${ADM.map(a => `<label class="fld"><span>${a.l}</span><input name="${a.k}" value="${esc(adm(a.k))}" autocomplete="off"></label>`).join('')}</div>
-        <p class="note">조사자·시군구·읍면동·리는 다음 등록 때 자동으로 채워집니다.</p></details>
+      <details class="box"${S.sigungu || S.vkey ? '' : ' open'}><summary>행정구역 · 지번 · 조사자 <span id="fAdmS">${esc([adm('emd'), adm('ri'), adm('jibun')].filter(Boolean).join(' '))}</span></summary>
+        <div class="g2" style="margin-top:10px">${ADM.map(a => `<label class="fld"><span>${a.l}</span><input name="${a.k}" value="${esc(adm(a.k))}" autocomplete="off"${a.k === 'pnu' ? ' inputmode="numeric"' : ''}></label>`).join('')}</div>
+        <p class="note">${S.vkey ? '행정구역·지번·지목은 위치를 잡으면 브이월드에서 자동으로 채워집니다. 직접 고친 칸은 자동 입력이 덮어쓰지 않습니다.' : '메뉴 → 설정에 브이월드 키를 넣으면 행정구역·지번이 자동 입력됩니다.'} 조사자·시도·시군구·읍면동·리는 다음 등록 때도 유지됩니다.</p></details>
     </div>
     <div class="sfoot">${rec ? '<button type="button" class="danger" id="fDel">삭제</button>' : ''}<button type="submit" class="pri">저장</button></div>
   </form>`, 'form');
@@ -497,12 +539,60 @@ async function openForm(rec, preset = {}) {
   $('#fAlb').onchange = e => addPhotos(e.target.files);
   if (rec) $('#fDel').onclick = () => delRec(rec);
   $('#frm').onsubmit = e => { e.preventDefault(); saveForm(); };
+  $('#frm').addEventListener('input', e => { if (AK.includes(e.target.name)) cur.edited.add(e.target.name); });
+  if (rec && rec.addrPending) autoAddr();
+  else if (!rec && cur.loc) autoAddr();
+  else setA(rec && rec.addrNone ? '이 위치에서 필지를 찾지 못했습니다' : '');
   if (!cur.loc) {
     if (fix && Date.now() - fix.t < 20000) setLoc({lat: fix.lat, lng: fix.lng, acc: Math.round(fix.acc), src: 'GPS'});
     else { const c0 = cur; const h = f => { if (cur === c0 && !cur.loc) setLoc({lat: f.lat, lng: f.lng, acc: Math.round(f.acc), src: 'GPS'}); hooks.delete(h); }; hooks.add(h); }
   }
 }
-function setLoc(l) { if (!cur) return; cur.loc = l; renderLoc(); }
+function setLoc(l) { if (!cur) return; cur.loc = l; renderLoc(); autoAddr(); }
+function setA(m) { const el = $('#fAddr'); if (el) el.textContent = m; }
+function applyAddr(a, skip) {
+  for (const k of AK) { if (skip.has(k)) continue; const el = $(`#frm [name=${k}]`); if (el) el.value = a[k] || ''; }
+  const s = $('#fAdmS'); if (s) s.textContent = [a.emd, a.ri, a.jibun].filter(Boolean).join(' ');
+}
+let addrSeq = 0;
+async function autoAddr() {
+  const c0 = cur; if (!c0 || !c0.loc) return;
+  if (!S.vkey) return setA('');
+  if (!navigator.onLine) { c0.addrPending = true; return setA('주소: 통신 안 됨 — 저장해 두면 통신될 때 자동으로 채웁니다'); }
+  const seq = ++addrSeq; setA('주소 조회 중…');
+  try {
+    const a = await lookupAddr(c0.loc.lat, c0.loc.lng);
+    if (cur !== c0 || seq !== addrSeq) return;
+    c0.addrPending = false; c0.addrNone = !a;
+    if (!a) return setA('주소: 이 위치에서 필지를 찾지 못했습니다 (직접 입력하세요)');
+    applyAddr(a, c0.edited);
+    setA(`주소 자동 입력: ${addrText(a)}${a.jimok ? ` (지목 ${a.jimok})` : ''}`);
+  } catch (e) {
+    if (cur !== c0 || seq !== addrSeq) return;
+    c0.addrPending = true;
+    setA(e.api ? `주소 조회 오류: ${e.message} — 메뉴의 브이월드 키와 등록 주소를 확인하세요` : '주소: 통신이 불안정합니다 — 저장해 두면 나중에 자동으로 채웁니다');
+  }
+}
+let filling = false;
+async function fillPending(all) {
+  if (filling) return;
+  if (!S.vkey) { if (all) toast('먼저 메뉴 → 설정에 브이월드 키를 넣으세요'); return; }
+  if (!navigator.onLine) { if (all) toast('통신이 연결된 곳에서 다시 시도하세요'); return; }
+  const list = R.filter(r => r.lat != null && !(cur && cur.rec && cur.rec.id === r.id) && (r.addrPending || (all && !r.pnu && !r.addrNone)));
+  if (!list.length) { if (all) toast('주소를 채울 기록이 없습니다'); return; }
+  filling = true; let ok = 0, fail = 0, err = '';
+  for (const r of list) {
+    try {
+      const a = await lookupAddr(r.lat, r.lng), sk = new Set(r.addrEdited || []);
+      if (a) for (const k of AK) if (!sk.has(k)) r[k] = a[k] || '';
+      r.addrPending = false; r.addrNone = !a; r.updatedAt = Date.now();
+      await put('rec', r); ok++;
+    } catch (e) { fail++; if (e.api) { err = e.message; break; } }
+  }
+  filling = false; await load();
+  if (ok || all || err) toast(`주소 자동 입력 ${ok}건${fail ? ` · 실패 ${fail}건` : ''}${err ? ` (${err})` : ''}`);
+}
+window.addEventListener('online', () => fillPending());
 function renderLoc(msg) {
   const el = $('#fLoc'); if (!el) return;
   if (msg) { el.innerHTML = esc(msg); return; }
@@ -592,7 +682,8 @@ async function saveForm() {
   for (const k of ['dbh', 'height']) vals[k] = vals[k] ? (num(vals[k]) ?? vals[k]) : '';
   if (vals.done === '방제완료' && !vals.doneDate) vals.doneDate = ymd();
   const r = Object.assign({}, cur.rec || {id: uid(), no: cur.no, createdAt: now}, vals,
-    {lat: cur.loc.lat, lng: cur.loc.lng, acc: cur.loc.acc, locSrc: cur.loc.src, updatedAt: now, tgt: cur.tgt, nph: cur.photos.length});
+    {lat: cur.loc.lat, lng: cur.loc.lng, acc: cur.loc.acc, locSrc: cur.loc.src, updatedAt: now, tgt: cur.tgt, nph: cur.photos.length,
+     addrPending: !!(S.vkey && cur.addrPending), addrNone: cur.addrNone, addrEdited: [...cur.edited]});
   try {
     for (const p of cur.photos) if (p.neu) await put('photo', {id: p.id, rec: r.id, blob: p.blob, takenAt: p.takenAt});
     for (const id of cur.removed) await del('photo', id);
@@ -604,7 +695,8 @@ async function saveForm() {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const isNew = !cur.rec;
   closeSheet(); await load();
-  toast(`${isNew ? '등록' : '수정'}했습니다 · ${r.tag || r.no}`);
+  toast(`${isNew ? '등록' : '수정'}했습니다 · ${r.tag || r.no}${r.addrPending ? ' (주소 대기)' : ''}`);
+  setTimeout(() => fillPending(), 3000);
 }
 async function delRec(r) {
   if (!await ask(`${r.tag || r.no} 기록과 사진을 삭제할까요?\n삭제하면 되돌릴 수 없습니다.`, '삭제', true)) return;
@@ -618,14 +710,14 @@ $('#bAdd').onclick = () => openForm(null);
 // ───────── 목록
 function renderList() {
   const q = $('#q').value.trim().toLowerCase(), fd = $('#fd').value, so = $('#so').value;
-  let a = R.filter(r => (!fd || stateOf(r) === fd) && (!q || [r.no, r.tag, r.species, r.emd, r.ri, r.jibun, r.memo, r.sampleNo].join(' ').toLowerCase().includes(q)));
+  let a = R.filter(r => (!fd || stateOf(r) === fd) && (!q || [r.no, r.tag, r.species, r.sigungu, r.emd, r.ri, r.jibun, r.jimok, r.pnu, r.memo, r.sampleNo].join(' ').toLowerCase().includes(q)));
   if (so === 'near' && fix) a.sort((x, y) => dist(fix, x) - dist(fix, y));
   else if (so === 'no') a.sort((x, y) => String(x.no).localeCompare(String(y.no)));
   else a.sort((x, y) => y.createdAt - x.createdAt);
   $('#lst').innerHTML = a.length ? a.map(r => `<li data-act="edit" data-id="${esc(r.id)}">
     <span class="dot" style="background:${ST[stateOf(r)][1]};margin-top:5px"></span>
     <div><strong>${esc(r.tag || r.no)}</strong> <small>${esc(r.no)}</small><br>${esc(r.species)} · ${esc(r.symptom || '증상 미기록')} · ${esc(r.diag)} · ${esc(r.done)}<br>
-    <small>${esc([r.emd, r.ri, r.jibun].filter(Boolean).join(' '))} · ${fmtDT(r.createdAt)}${r.nph ? ' · 사진 ' + r.nph : ''}</small></div>
+    <small>${esc([r.emd, r.ri, r.jibun].filter(Boolean).join(' '))}${r.jimok ? ' (' + esc(r.jimok) + ')' : ''}${r.addrPending ? ' · 주소 대기' : ''} · ${fmtDT(r.createdAt)}${r.nph ? ' · 사진 ' + r.nph : ''}</small></div>
     <div class="r"><small>${fix && r.lat != null ? fmtD(dist(fix, r)) : ''}</small><button data-act="show" data-id="${esc(r.id)}">지도</button><button data-act="go" data-id="${esc(r.id)}">찾아가기</button></div></li>`).join('')
     : `<li class="empty" style="display:block;cursor:default">${R.length ? '조건에 맞는 기록이 없습니다' : '아직 등록한 감염목이 없습니다.<br>아래 [+ 감염목 등록]을 눌러 시작하세요.'}</li>`;
 }
@@ -671,7 +763,8 @@ document.addEventListener('click', e => {
 // ───────── 내보내기
 const COLS = [
   ['일련번호', r => r.no], ['번호표', r => r.tag], ['조사일시', r => fmtDT(r.createdAt)], ['조사자', r => r.surveyor],
-  ['시군구', r => r.sigungu], ['읍면동', r => r.emd], ['리', r => r.ri], ['지번', r => r.jibun],
+  ['시도', r => r.sido], ['시군구', r => r.sigungu], ['읍면동', r => r.emd], ['리', r => r.ri], ['지번', r => r.jibun],
+  ['지목', r => r.jimok], ['PNU', r => r.pnu], ['주소상태', r => r.addrPending ? '조회 대기' : r.addrNone ? '필지 없음' : ''],
   ['위도', r => r.lat == null ? '' : +r.lat.toFixed(7)], ['경도', r => r.lng == null ? '' : +r.lng.toFixed(7)],
   ['X_EPSG5186', r => r.lat == null ? '' : +toTM(r.lat, r.lng).x.toFixed(2)], ['Y_EPSG5186', r => r.lat == null ? '' : +toTM(r.lat, r.lng).y.toFixed(2)],
   ['위치오차_m', r => r.acc ?? ''], ['위치출처', r => r.locSrc],
@@ -680,7 +773,9 @@ const COLS = [
 ];
 const cell = v => { v = v == null ? '' : String(v); return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
 const pickRecs = () => { const w = ($('#exW') || {}).value; return [...R].filter(r => w !== 'today' || ymd(new Date(r.createdAt)) === ymd()).sort((a, b) => String(a.no).localeCompare(String(b.no))); };
-const toCSV = a => '﻿' + [COLS.map(c => cell(c[0])).join(','), ...a.map(r => COLS.map(c => cell(c[1](r))).join(','))].join('\r\n');
+// PNU(19자리)는 엑셀이 숫자로 바꿔 깨뜨리므로 ="..." 텍스트로 고정
+const xl = (c, v) => c[0] === 'PNU' && v ? `="${v}"` : v;
+const toCSV = a => '﻿' + [COLS.map(c => cell(c[0])).join(','), ...a.map(r => COLS.map(c => cell(xl(c, c[1](r)))).join(','))].join('\r\n');
 const toGeo = a => JSON.stringify({type: 'FeatureCollection', name: '재선충_감염목', crs: {type: 'name', properties: {name: 'urn:ogc:def:crs:OGC:1.3:CRS84'}},
   features: a.filter(r => r.lat != null).map(r => ({type: 'Feature', geometry: {type: 'Point', coordinates: [+r.lng.toFixed(7), +r.lat.toFixed(7)]}, properties: Object.fromEntries(COLS.map(c => [c[0], c[1](r) ?? '']))}))}, null, 1);
 const fname = ext => `감염목조사_${ymd().replace(/-/g, '')}.${ext}`;
@@ -802,7 +897,8 @@ $('#bMenu').onclick = async () => {
       <p class="note">열 이름에 위도/경도 또는 X/Y(EPSG:5186)가 있으면 됩니다. 엑셀에서 저장한 CSV도 그대로 읽습니다.</p>
       <div class="row" style="margin-top:6px"><label class="mbtn btn">백업 파일로 복원<input type="file" id="imB" accept=".json" hidden></label>${T.length ? '<button class="mbtn danger" id="tClr">예찰 대상 모두 지우기</button>' : ''}</div></div>
     <div class="mgrp"><h3>설정</h3>
-      <label class="fld"><span>브이월드 API 키 (선택 · 국내 고해상도 위성지도)</span><input id="sV" value="${esc(S.vkey || '')}" placeholder="vworld.kr에서 발급한 키" autocomplete="off"></label>
+      <label class="fld"><span>브이월드 API 키 (선택 · 고해상도 위성지도 + 행정구역·지번 자동 입력)</span><input id="sV" value="${esc(S.vkey || '')}" placeholder="vworld.kr에서 발급한 키" autocomplete="off"></label>
+      <div class="row" style="margin-bottom:6px"><button class="mbtn" id="bFill">주소 빈 기록 채우기${R.filter(r => r.addrPending).length ? ` (대기 ${R.filter(r => r.addrPending).length}건)` : ''}</button><button class="mbtn" id="bTestK">키 확인</button></div>
       <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sStamp"${S.stamp ? ' checked' : ''}> 사진에 촬영일시·좌표·번호 표시</label>
       ${installEv ? '<div class="row" style="margin-top:8px"><button class="mbtn pri" id="bInst">홈 화면에 앱 설치</button></div>' : ''}
       <p class="note">${used}${used ? ' · ' : ''}기록은 이 기기에만 저장됩니다. 조사가 끝나면 백업이나 ZIP으로 내보내 두세요.</p>
@@ -813,6 +909,15 @@ $('#bMenu').onclick = async () => {
   $('#sShare').onchange = e => { S.share = e.target.checked; saveS(); };
   $('#sStamp').onchange = e => { S.stamp = e.target.checked; saveS(); };
   $('#sV').onchange = e => { S.vkey = e.target.value.trim(); if (!S.vkey && /브이월드/.test(S.layer || '')) S.layer = ''; saveS(); buildLayers(); toast(S.vkey ? '브이월드 지도를 추가했습니다' : '브이월드 키를 지웠습니다'); };
+  $('#bFill').onclick = () => { closeSheet(); fillPending(true); };
+  $('#bTestK').onclick = async () => {
+    if (!S.vkey) return toast('키를 먼저 입력하세요');
+    const p = fix || (map ? {lat: map.getCenter().lat, lng: map.getCenter().lng} : null);
+    if (!p) return toast('위치가 없어 확인할 수 없습니다');
+    toast('브이월드 확인 중…');
+    try { const a = await lookupAddr(p.lat, p.lng); toast(a ? `정상: ${addrText(a)}${a.jimok ? ' (' + a.jimok + ')' : ''}` : '키 정상 (이 위치에는 필지가 없습니다)'); }
+    catch (e) { toast(`키 오류: ${e.message}`); }
+  };
   $('#imT').onchange = e => e.target.files[0] && importTargets(e.target.files[0]);
   $('#imB').onchange = e => e.target.files[0] && restore(e.target.files[0]);
   if ($('#tClr')) $('#tClr').onclick = async () => { if (await ask('불러온 예찰 대상 좌표를 모두 지울까요?\n(등록한 감염목 기록은 남습니다)', '지우기', true)) { await clr('tgt'); await load(); closeSheet(); } };
@@ -832,7 +937,7 @@ function refresh() {
   if (view === 'stat') renderStat();
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
-load().catch(() => toast('저장소를 열 수 없습니다 (사생활 보호 모드인지 확인하세요)'));
+load().then(() => setTimeout(() => fillPending(), 4000)).catch(() => toast('저장소를 열 수 없습니다 (사생활 보호 모드인지 확인하세요)'));
 startGps();
 }
 </script>
