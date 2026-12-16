@@ -27,7 +27,8 @@ button{cursor:pointer}
 header{background:var(--pine);color:#fff;display:flex;align-items:center;gap:10px;padding:calc(8px + env(safe-area-inset-top)) 14px 8px}
 header b{font-size:18px;letter-spacing:-.3px}
 #cnt{font-size:13px;opacity:.8;margin-left:6px}
-.ttl{flex:1}
+.ttl{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:400px){header{gap:6px;padding-left:10px;padding-right:10px}header b{font-size:16px}.pill{padding:4px 8px}}
 .pill{font-size:13px;font-weight:600;padding:4px 10px;border-radius:99px;background:#ffffff26;white-space:nowrap}
 .pill.ok{background:#2e9e4f}.pill.mid{background:var(--amb)}.pill.bad{background:var(--red)}
 main{position:relative;overflow:hidden}
@@ -130,15 +131,27 @@ details.box summary{font-weight:700;cursor:pointer;min-height:32px}
 #dlg .row button{min-height:46px}
 #toast{position:fixed;z-index:3000;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#14201ae6;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;width:max-content;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
+.hbtn{border:1px solid #ffffff55;background:#ffffff1f;color:#fff;border-radius:99px;font-size:13px;font-weight:700;padding:3px 11px;min-height:30px;white-space:nowrap}
+#upbar{position:absolute;z-index:800;top:8px;left:8px;right:8px;margin:0 auto;max-width:520px;background:var(--amb);color:#1a1200;border-radius:12px;box-shadow:0 3px 12px #0005;display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;font-size:14px;font-weight:600}
+#upbar span{flex:1}#upbar button{border:0;border-radius:9px;min-height:38px;padding:4px 12px;font-weight:700;background:#fff;color:#1a1200}#upbar #upX{background:transparent;padding:4px 8px}
+/* 사용법 */
+.help{font-size:15px;line-height:1.6}.help h1{font-size:20px;margin:4px 0 8px}.help h2{font-size:17px;margin:20px 0 8px;padding-top:12px;border-top:1px solid var(--line)}
+.help h3{font-size:15px;margin:14px 0 6px}.help p{margin:6px 0}.help ul,.help ol{margin:6px 0;padding-left:22px}.help li{margin:3px 0}
+.help table{border-collapse:collapse;width:100%;margin:8px 0;font-size:14px}.help th,.help td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}.help th{background:var(--pan)}
+.help code{background:var(--pan);border-radius:5px;padding:1px 5px;font-size:13px;word-break:break-all}.help pre{background:var(--pan);border-radius:10px;padding:10px;overflow:auto}
+.help blockquote{margin:8px 0;padding:6px 12px;border-left:4px solid var(--amb);background:var(--pan);border-radius:0 8px 8px 0}.help a{color:var(--pine2);word-break:break-all}
+.help .toc{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px}.help .toc a{background:var(--pan);border-radius:99px;padding:4px 10px;font-size:13px;text-decoration:none;color:inherit;font-weight:600}
 </style>
 </head>
 <body>
 <header>
   <div class="ttl"><b>재선충 감염목 조사</b><span id="cnt"></span></div>
+  <button id="bHelp" class="hbtn" aria-label="사용법 보기">사용법</button>
   <span id="gps" class="pill">GPS 확인 중</span>
 </header>
 
 <main>
+  <div id="upbar" hidden><span id="upTx">새 버전이 있습니다</span><button id="upGo">지금 업데이트</button><button id="upX" aria-label="닫기">✕</button></div>
   <section id="vMap">
     <div id="map"></div>
     <svg id="cross" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="9" fill="none" stroke="#d7261e" stroke-width="3"/><path d="M22 0v14M22 30v14M0 22h14M30 22h14" stroke="#d7261e" stroke-width="3"/><circle cx="22" cy="22" r="10.5" fill="none" stroke="#fff" stroke-width="1"/></svg>
@@ -178,6 +191,8 @@ details.box summary{font-weight:700;cursor:pointer;min-height:32px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
 <script>
 {
+// ───────── 앱 버전 — 고칠 때마다 올리고, sw.js의 캐시 이름(APP)도 함께 올린다
+const APP_VER = '1.5.0', APP_DATE = '2026-12-16';
 // ───────── 기본 도구
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1041,6 +1056,9 @@ $('#bMenu').onclick = async () => {
   let used = '';
   try { const s = await navigator.storage.estimate(); used = `기기 저장 사용량 약 ${(s.usage/1048576).toFixed(1)} MB`; } catch (e) {}
   openSheet(`<div class="shead"><h2>메뉴</h2><button class="x" id="mX">닫기</button></div><div class="sbody">
+    <div class="mgrp"><h3>앱 정보</h3>
+      <div class="row"><button class="mbtn" id="mHelp">사용법 보기</button><button class="mbtn" id="mUpd">업데이트 확인</button></div>
+      <p class="note">현재 버전 <b>${APP_VER}</b> (${APP_DATE})${navigator.serviceWorker && navigator.serviceWorker.controller ? ' · 오프라인 사용 준비됨' : ''}</p></div>
     <div class="mgrp"><h3>내보내기</h3>
       <div class="row"><select id="exW" class="mbtn" aria-label="내보낼 범위"><option value="all">전체 기록 (${R.length})</option><option value="today">오늘 조사분</option></select></div>
       <div class="row"><button class="mbtn" data-ex="xlsx">엑셀 (.xlsx)</button><button class="mbtn" data-ex="dxf">CAD 도면 (.dxf)</button></div>
@@ -1062,6 +1080,8 @@ $('#bMenu').onclick = async () => {
       <div class="row" style="margin-top:8px"><button class="mbtn danger" id="bWipe">모든 기록 삭제</button></div></div>
   </div>`, 'menu');
   $('#mX').onclick = closeSheet;
+  $('#mHelp').onclick = openHelp;
+  $('#mUpd').onclick = () => checkUpdate(true);
   document.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => exportAs(b.dataset.ex));
   $('#sStamp').onchange = e => { S.stamp = e.target.checked; saveS(); };
   $('#sCrs').onchange = e => { S.crs = +e.target.value; saveS(); toast(`좌표계: ${crsName()}`); $('#bMenu').onclick().then(() => $('#sCrs').scrollIntoView({block: 'center'})); };
@@ -1093,7 +1113,101 @@ function refresh() {
   if (view === 'list') renderList();
   if (view === 'stat') renderStat();
 }
+// ───────── 사용법 (사용법.md를 읽어 앱 안에 표시, 오프라인에서도 열림)
+function mdInline(s) {
+  return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+}
+function mdToHtml(src) {
+  const L = src.replace(/\r/g, '').split('\n'), lists = [], toc = [];
+  let h = '', i = 0, para = [], m;
+  const flush = () => { if (para.length) { h += '<p>' + para.map(mdInline).join('<br>') + '</p>'; para = []; } };
+  const closeLists = (ind = -1) => { while (lists.length && lists[lists.length - 1].ind > ind) h += `</li></${lists.pop().t}>`; };
+  const cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  while (i < L.length) {
+    const ln = L[i];
+    if (/^```/.test(ln)) { flush(); closeLists(); const c = []; i++; while (i < L.length && !/^```/.test(L[i])) c.push(L[i++]); i++; h += `<pre><code>${esc(c.join('\n'))}</code></pre>`; continue; }
+    if ((m = ln.match(/^(#{1,3})\s+(.*)/))) {
+      flush(); closeLists(); const n = m[1].length;
+      if (n === 2) { toc.push(m[2]); h += `<h2 id="hs${toc.length - 1}">${mdInline(m[2])}</h2>`; } else h += `<h${n}>${mdInline(m[2])}</h${n}>`;
+      i++; continue;
+    }
+    if (/^-{3,}\s*$/.test(ln)) { flush(); closeLists(); i++; continue; }
+    if (/^\s*\|/.test(ln)) {
+      flush(); closeLists(); const rows = [];
+      while (i < L.length && /^\s*\|/.test(L[i])) rows.push(L[i++]);
+      h += '<table>' + rows.filter(r => !/^\s*\|\s*:?-{2,}/.test(r)).map((r, k) => '<tr>' + cells(r).map(c => k ? `<td>${mdInline(c)}</td>` : `<th>${mdInline(c)}</th>`).join('') + '</tr>').join('') + '</table>';
+      continue;
+    }
+    if (/^>/.test(ln)) { flush(); closeLists(); const q = []; while (i < L.length && (m = L[i].match(/^>\s?(.*)/))) { q.push(m[1]); i++; } h += '<blockquote>' + q.map(mdInline).join('<br>') + '</blockquote>'; continue; }
+    if ((m = ln.match(/^(\s*)([-*]|\d+\.)\s+(.*)/))) {
+      flush(); const ind = m[1].length, t = /\d/.test(m[2]) ? 'ol' : 'ul', top = lists[lists.length - 1];
+      if (!top || ind > top.ind) { h += `<${t}><li>`; lists.push({t, ind}); }
+      else { closeLists(ind); const tp = lists[lists.length - 1]; if (tp && tp.ind === ind) h += '</li><li>'; else { h += `<${t}><li>`; lists.push({t, ind}); } }
+      h += mdInline(m[3]); i++; continue;
+    }
+    if (!ln.trim()) { flush(); i++; continue; }
+    if (lists.length && /^\s+/.test(ln)) { h += '<br>' + mdInline(ln.trim()); i++; continue; }
+    closeLists(); para.push(ln); i++;
+  }
+  flush(); closeLists();
+  return {h, toc};
+}
+async function openHelp() {
+  openSheet(`<div class="shead"><h2>사용법</h2><button class="x" id="hX">닫기</button></div><div class="sbody help" id="hB"><p class="note">불러오는 중…</p></div>`, 'help');
+  $('#hX').onclick = closeSheet;
+  let md = '';
+  try { const r = await fetch('사용법.md'); if (!r.ok) throw 0; md = await r.text(); } catch (e) {}
+  if (sheetKind !== 'help') return;
+  if (!md) { $('#hB').innerHTML = '<p>사용법을 불러오지 못했습니다. 인터넷에 연결된 곳에서 한 번 열면 이후에는 오프라인에서도 볼 수 있습니다.</p>'; return; }
+  const {h, toc} = mdToHtml(md);
+  $('#hB').innerHTML = `<div class="toc">${toc.map((t, k) => `<a href="#" data-to="hs${k}">${esc(t.replace(/\s*\(.*\)$/, ''))}</a>`).join('')}</div>${h}<p class="note" style="margin-top:18px">앱 버전 ${APP_VER} (${APP_DATE})</p>`;
+  $('#hB').querySelectorAll('[data-to]').forEach(a => a.onclick = e => { e.preventDefault(); const t = document.getElementById(a.dataset.to), b = $('#hB'); if (t) b.scrollTop += t.getBoundingClientRect().top - b.getBoundingClientRect().top - 8; });
+}
+$('#bHelp').onclick = openHelp;
+
+// ───────── 버전·업데이트 확인
+const cmpVer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let k = 0; k < 3; k++) { if ((x[k] || 0) !== (y[k] || 0)) return (x[k] || 0) - (y[k] || 0); } return 0; };
+let lastChk = 0;
+async function checkUpdate(manual) {
+  lastChk = Date.now();
+  if (!navigator.onLine) { if (manual) toast('인터넷에 연결된 곳에서 확인할 수 있습니다'); return; }
+  if (manual) toast('새 버전 확인 중…');
+  try {
+    const r = await fetch('./index.html?fresh=' + Date.now(), {cache: 'no-store'});
+    const v = ((await r.text()).match(/const APP_VER = '([^']+)'/) || [])[1];
+    if (!v) throw 0;
+    if (cmpVer(v, APP_VER) > 0) { $('#upTx').textContent = `새 버전(${v})이 나왔습니다 · 지금 ${APP_VER}`; $('#upbar').hidden = false; if (manual) closeSheet(); }
+    else if (manual) toast(`최신 버전입니다 (${APP_VER})`);
+  } catch (e) { if (manual) toast('업데이트 확인에 실패했습니다. 잠시 뒤 다시 해 보세요'); }
+}
+async function doUpdate() {
+  if (!$('#ov').hidden && sheetKind === 'form') return toast('등록 화면을 저장하거나 닫은 뒤 업데이트하세요');
+  toast('업데이트하는 중…');
+  try {
+    // 새 서비스워커가 있으면 받아서 적용될 때까지(최대 6초) 기다림
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) {
+      await reg.update().catch(() => {});
+      const nw = reg.installing || reg.waiting;
+      if (nw) await new Promise(res => { const t = setTimeout(res, 6000); nw.addEventListener('statechange', () => { if (nw.state === 'activated') { clearTimeout(t); res(); } }); });
+    }
+    // 저장된 옛 화면(index.html·사용법)만 지움 — 라이브러리·지도 타일 저장본은 그대로 둠
+    for (const k of (await caches.keys()).filter(k => k.startsWith('pwd-app'))) {
+      const c = await caches.open(k);
+      for (const r of await c.keys()) { const p = decodeURIComponent(new URL(r.url).pathname); if (p.endsWith('/') || p.endsWith('index.html') || p.endsWith('사용법.md')) await c.delete(r); }
+    }
+  } catch (e) {}
+  location.reload();
+}
+$('#upGo').onclick = doUpdate;
+$('#upX').onclick = () => { $('#upbar').hidden = true; };
+// 앱을 다시 화면에 띄울 때(백그라운드에서 돌아올 때)도 10분 간격으로 확인
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastChk > 600000) checkUpdate(false); });
+
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+setTimeout(() => { checkUpdate(false); if (navigator.onLine) fetch('사용법.md').catch(() => {}); }, 5000);   // 사용법도 미리 저장해 오프라인에서 열리게
 load().then(() => setTimeout(() => fillPending(), 4000)).catch(() => toast('저장소를 열 수 없습니다 (사생활 보호 모드인지 확인하세요)'));
 startGps();
 }
