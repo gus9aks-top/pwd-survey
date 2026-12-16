@@ -28,6 +28,12 @@ header{background:var(--pine);color:#fff;display:flex;align-items:center;gap:10p
 header b{font-size:18px;letter-spacing:-.3px}
 #cnt{font-size:13px;opacity:.8;margin-left:6px}
 .ttl{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header{flex-wrap:wrap;row-gap:4px}
+#hpos{flex:1 0 100%;display:flex;flex-direction:column;align-items:flex-start;gap:0;border:0;background:#0000002e;color:#fff;border-radius:9px;padding:4px 9px;font-size:12.5px;line-height:1.4;text-align:left;min-width:0}
+#hpos span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#hAd{font-weight:700;font-size:13px}#hAd:empty{display:none}#hAd.dim{font-weight:400;opacity:.75}
+#bLoc{flex-direction:column;gap:0;font-size:10px;font-weight:700;line-height:1}
+#bLoc.on{background:#1a73e8;color:#fff}
 @media(max-width:400px){header{gap:6px;padding-left:10px;padding-right:10px}header b{font-size:16px}.pill{padding:4px 8px}}
 .pill{font-size:13px;font-weight:600;padding:4px 10px;border-radius:99px;background:#ffffff26;white-space:nowrap}
 .pill.ok{background:#2e9e4f}.pill.mid{background:var(--amb)}.pill.bad{background:var(--red)}
@@ -148,6 +154,7 @@ details.box summary{font-weight:700;cursor:pointer;min-height:32px}
   <div class="ttl"><b>재선충 감염목 조사</b><span id="cnt"></span></div>
   <button id="bHelp" class="hbtn" aria-label="사용법 보기">사용법</button>
   <span id="gps" class="pill">GPS 확인 중</span>
+  <button id="hpos" type="button" aria-label="현재 좌표와 주소 (누르면 좌표 복사)"><span id="hXY">현재 위치 확인 중…</span><span id="hAd"></span></button>
 </header>
 
 <main>
@@ -155,7 +162,7 @@ details.box summary{font-weight:700;cursor:pointer;min-height:32px}
   <section id="vMap">
     <div id="map"></div>
     <svg id="cross" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="9" fill="none" stroke="#d7261e" stroke-width="3"/><path d="M22 0v14M22 30v14M0 22h14M30 22h14" stroke="#d7261e" stroke-width="3"/><circle cx="22" cy="22" r="10.5" fill="none" stroke="#fff" stroke-width="1"/></svg>
-    <button id="bLoc" class="fab" aria-label="현재 위치로 이동"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg></button>
+    <button id="bLoc" class="fab" aria-label="내 위치로 이동 (한 번 더 누르면 따라가기 끔)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg>내 위치</button>
     <button id="bExt" class="fab" aria-label="구글지도·카카오맵에서 보기">다른<br>지도</button>
     <div id="pickbar" class="bar" hidden><p>지도를 움직여 <b>빨간 십자</b>를 나무 위치에 맞추세요.</p><button id="pkNo">취소</button><button id="pkOk" class="pri">이 위치로 지정</button></div>
     <div id="gobar" class="bar" hidden>
@@ -192,7 +199,7 @@ details.box summary{font-weight:700;cursor:pointer;min-height:32px}
 <script>
 {
 // ───────── 앱 버전 — 고칠 때마다 올리고, sw.js의 캐시 이름(APP)도 함께 올린다
-const APP_VER = '1.5.0', APP_DATE = '2026-12-16';
+const APP_VER = '1.6.0', APP_DATE = '2026-12-16';
 // ───────── 기본 도구
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -401,6 +408,7 @@ if (L) {
   leg.addTo(map);
   map.on('moveend', () => { S.view = {c: [map.getCenter().lat, map.getCenter().lng], z: map.getZoom()}; saveS(); });
   map.on('zoomend', () => { if ((map.getZoom() >= 17) !== lblOn) drawMarks(); });
+  if (window.ResizeObserver) new ResizeObserver(() => map.invalidateSize({pan: false})).observe($('#map'));
 } else {
   $('#map').innerHTML = '<div id="nomap">지도 라이브러리를 불러오지 못했습니다.<br>인터넷에 연결된 상태로 한 번 열면 이후에는 오프라인에서도 지도가 표시됩니다.<br>목록·등록·내보내기는 지금도 사용할 수 있습니다.</div>';
 }
@@ -480,9 +488,48 @@ function drawMarks() {
     mk[r.id] = m;
   }
 }
+// 내 위치 버튼: 누르면 현재 위치로 이동하고 걸어가는 대로 지도가 따라감(파란색). 지도를 손으로 움직이거나 한 번 더 누르면 따라가기 끔
+let follow = false;
+function setFollow(on) { follow = on; $('#bLoc').classList.toggle('on', on); }
 $('#bLoc').onclick = () => {
-  if (!fix) { toast('아직 GPS 위치를 받지 못했습니다'); return; }
-  if (map) map.setView([fix.lat, fix.lng], Math.max(map.getZoom(), 17));
+  if (!fix) { toast(/거부/.test($('#gps').textContent) ? '위치 권한이 꺼져 있습니다. 휴대폰 설정에서 위치를 허용해 주세요' : '아직 GPS 위치를 받지 못했습니다. 하늘이 보이는 곳에서 잠시 기다려 주세요'); return; }
+  if (!map) return;
+  const there = map.distance(map.getCenter(), [fix.lat, fix.lng]) < 5;
+  if (follow && there) { setFollow(false); toast('따라가기를 껐습니다'); return; }
+  map.setView([fix.lat, fix.lng], Math.max(map.getZoom(), 17));
+  if (!follow) { setFollow(true); toast('내 위치를 따라갑니다 (지도를 움직이면 꺼짐)'); }
+};
+if (map) map.on('dragstart', () => { if (follow) setFollow(false); });
+
+// 위쪽 막대: 현재 좌표(위경도 + 선택한 세계측지계 X·Y)와 주소
+let hAddrAt = null, hAddrBusy = false, hAddrT = 0;
+function updHead() {
+  if (!fix) return;
+  const tm = toTM(fix.lat, fix.lng);
+  $('#hXY').textContent = `${fix.lat.toFixed(6)}, ${fix.lng.toFixed(6)} · X ${tm.x.toFixed(1)} Y ${tm.y.toFixed(1)} (${CRSS[crsCode()].n.replace('세계측지계 ', '')})`;
+  updHeadAddr();
+}
+function setHAd(t, dim) { const e = $('#hAd'); e.textContent = t; e.classList.toggle('dim', !!dim); }
+async function updHeadAddr(force) {
+  if (!fix) return;
+  if (!S.vkey) return setHAd('주소: 메뉴 → 설정에 브이월드 키를 넣으면 표시됩니다', true);
+  // 25m 이상 움직였거나 처음일 때만 조회(8초 간격)
+  if (!force && hAddrAt && dist(fix, hAddrAt) < 25) return;
+  if (hAddrBusy || Date.now() - hAddrT < 8000) return;
+  if (!navigator.onLine) return setHAd(hAddrAt ? $('#hAd').textContent.replace(/ \(.*?\)$/, '') + ' (이전 위치·통신 안 됨)' : '주소: 통신이 안 되는 곳입니다', true);
+  hAddrBusy = true; hAddrT = Date.now(); const at = {lat: fix.lat, lng: fix.lng};
+  try {
+    const a = await lookupAddr(at.lat, at.lng);
+    hAddrAt = at;
+    setHAd(a ? `${a.sido ? a.sido + ' ' : ''}${addrText(a)}${a.jimok ? ' (' + a.jimok + ')' : ''}` : '주소: 이 위치에는 필지가 없습니다', !a);
+  } catch (e) { setHAd(e.api ? `주소 오류: ${e.message}` : '주소: 조회 실패 (통신 상태 확인)', true); }
+  finally { hAddrBusy = false; }
+}
+window.addEventListener('online', () => updHeadAddr(true));
+$('#hpos').onclick = async () => {
+  if (!fix) return toast('아직 GPS 위치를 받지 못했습니다');
+  const tm = toTM(fix.lat, fix.lng), t = `${fix.lat.toFixed(7)}, ${fix.lng.toFixed(7)} (X ${tm.x.toFixed(2)}, Y ${tm.y.toFixed(2)} ${crsName()})${$('#hAd').classList.contains('dim') ? '' : ' ' + $('#hAd').textContent}`;
+  try { await navigator.clipboard.writeText(t); toast('좌표·주소를 복사했습니다 (카톡 등에 붙여넣기)'); } catch (e) { toast(t); }
 };
 
 // ───────── GPS
@@ -506,13 +553,16 @@ function startGps() {
         meDot = L.circleMarker([fix.lat, fix.lng], {radius: 7, color: '#fff', weight: 2.5, fillColor: '#1a73e8', fillOpacity: 1, interactive: false}).addTo(map);
       } else { meDot.setLatLng([fix.lat, fix.lng]); meAcc.setLatLng([fix.lat, fix.lng]).setRadius(fix.acc); }
       if (firstFix && map.getZoom() < 12) map.setView([fix.lat, fix.lng], 16);
+      else if (follow) map.panTo([fix.lat, fix.lng], {animate: !document.hidden, duration: .4});
     }
     firstFix = false;
+    updHead();
     hooks.forEach(h => h(fix));
     updGo();
     if (view === 'list' && $('#so').value === 'near') renderList();
   }, e => {
     pill(e.code === 1 ? '위치 권한 거부됨' : 'GPS 수신 대기', e.code === 1 ? 'bad' : 'mid');
+    if (!fix) $('#hXY').textContent = e.code === 1 ? '위치 권한이 꺼져 있어 좌표를 표시할 수 없습니다' : 'GPS 신호를 기다리는 중… (하늘이 보이는 곳으로)';
   }, {enableHighAccuracy: true, maximumAge: 0, timeout: 30000});
 }
 setInterval(gpsPill, 5000);
@@ -1084,8 +1134,8 @@ $('#bMenu').onclick = async () => {
   $('#mUpd').onclick = () => checkUpdate(true);
   document.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => exportAs(b.dataset.ex));
   $('#sStamp').onchange = e => { S.stamp = e.target.checked; saveS(); };
-  $('#sCrs').onchange = e => { S.crs = +e.target.value; saveS(); toast(`좌표계: ${crsName()}`); $('#bMenu').onclick().then(() => $('#sCrs').scrollIntoView({block: 'center'})); };
-  $('#sV').onchange = e => { S.vkey = e.target.value.trim(); if (!S.vkey && /브이월드/.test(S.layer || '')) S.layer = ''; saveS(); buildLayers(); toast(S.vkey ? '브이월드 지도를 추가했습니다' : '브이월드 키를 지웠습니다'); };
+  $('#sCrs').onchange = e => { S.crs = +e.target.value; saveS(); updHead(); toast(`좌표계: ${crsName()}`); $('#bMenu').onclick().then(() => $('#sCrs').scrollIntoView({block: 'center'})); };
+  $('#sV').onchange = e => { S.vkey = e.target.value.trim(); if (!S.vkey && /브이월드/.test(S.layer || '')) S.layer = ''; saveS(); buildLayers(); hAddrT = 0; hAddrAt = null; updHeadAddr(true); toast(S.vkey ? '브이월드 지도를 추가했습니다' : '브이월드 키를 지웠습니다'); };
   $('#bFill').onclick = () => { closeSheet(); fillPending(true); };
   $('#bTestK').onclick = async () => {
     if (!S.vkey) return toast('키를 먼저 입력하세요');
