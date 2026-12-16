@@ -40,7 +40,9 @@ nav button.on{color:var(--pine2);background:var(--bg)}
 @media(prefers-color-scheme:dark){nav button.on{color:#8fd3a5}}
 nav .add{background:var(--red);color:#fff;font-size:15px;white-space:nowrap;padding:0 4px}
 .fab{position:absolute;z-index:500;right:12px;width:52px;height:52px;border-radius:50%;border:0;background:var(--bg);color:var(--ink);box-shadow:0 2px 10px #0005;display:grid;place-items:center}
-#bLoc{bottom:96px}
+#bLoc{bottom:96px}#bExt{bottom:156px;font-size:11px;font-weight:700;line-height:1.1;text-align:center}
+.pext{display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;font-size:13px}.pext a{color:var(--acc,#1f6fd1);font-weight:600}
+a.mbtn{text-decoration:none;color:inherit;flex-direction:column;gap:0}
 #cross{position:absolute;z-index:450;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;pointer-events:none;display:none}
 body.picking #cross{display:block}
 .bar{position:absolute;z-index:600;left:10px;right:10px;bottom:10px;background:var(--bg);border-radius:16px;box-shadow:0 4px 18px #0006;padding:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -141,6 +143,7 @@ details.box summary{font-weight:700;cursor:pointer;min-height:32px}
     <div id="map"></div>
     <svg id="cross" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="9" fill="none" stroke="#d7261e" stroke-width="3"/><path d="M22 0v14M22 30v14M0 22h14M30 22h14" stroke="#d7261e" stroke-width="3"/><circle cx="22" cy="22" r="10.5" fill="none" stroke="#fff" stroke-width="1"/></svg>
     <button id="bLoc" class="fab" aria-label="현재 위치로 이동"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg></button>
+    <button id="bExt" class="fab" aria-label="구글지도·카카오맵에서 보기">다른<br>지도</button>
     <div id="pickbar" class="bar" hidden><p>지도를 움직여 <b>빨간 십자</b>를 나무 위치에 맞추세요.</p><button id="pkNo">취소</button><button id="pkOk" class="pri">이 위치로 지정</button></div>
     <div id="gobar" class="bar" hidden>
       <svg id="arrow" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="27" fill="#d7261e"/><path d="M28 8l12 30-12-7-12 7z" fill="#fff"/></svg>
@@ -381,16 +384,50 @@ function buildLayers() {
   base['일반(OSM)'] = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxNativeZoom: 19, maxZoom: 21, crossOrigin: true, attribution: '© OpenStreetMap'});
   const pick = base[S.layer] || base[Object.keys(base)[0]];
   pick.addTo(map);
-  layerCtl = L.control.layers(base, null, {position: 'topright'}).addTo(map);
+  const over = {};
+  if (k) {
+    // 연속지적도: 브이월드 WMS (필지 경계 + 지번·지목), 확대 15 이상에서 표시
+    over['지적도 (브이월드)'] = L.tileLayer.wms('https://api.vworld.kr/req/wms', {
+      layers: 'lp_pa_cbnd_bubun,lp_pa_cbnd_bonbun', styles: 'lp_pa_cbnd_bubun,lp_pa_cbnd_bonbun', format: 'image/png', transparent: true,
+      version: '1.3.0', key: k, domain: location.origin, minZoom: 15, maxZoom: 21, zIndex: 5, attribution: '지적도 © VWorld'});
+    if (S.cad !== false) over['지적도 (브이월드)'].addTo(map);
+  }
+  layerCtl = L.control.layers(base, over, {position: 'topright'}).addTo(map);
   map.off('baselayerchange').on('baselayerchange', e => { S.layer = e.name; saveS(); });
+  map.off('overlayadd overlayremove').on('overlayadd overlayremove', e => {
+    if (/지적도/.test(e.name)) { S.cad = e.type === 'overlayadd'; saveS(); if (S.cad && map.getZoom() < 15) toast('지적도는 더 확대하면(축척 1:5,000 이상) 보입니다'); }
+  });
 }
+// 외부 지도앱(구글지도·카카오맵)으로 위치 열기 — 공식 링크 방식
+const extName = s => String(s || '조사 지점').replace(/[,/?#&]/g, ' ').trim();
+const extLinks = (lat, lng, name) => {
+  const p = `${(+lat).toFixed(7)},${(+lng).toFixed(7)}`, n = encodeURIComponent(extName(name));
+  return {google: `https://www.google.com/maps/search/?api=1&query=${p}`, kakao: `https://map.kakao.com/link/map/${n},${p}`,
+    route: `https://map.kakao.com/link/to/${n},${p}`, road: `https://map.kakao.com/link/roadview/${p}`};
+};
+const extRow = (lat, lng, name) => { const u = extLinks(lat, lng, name);
+  return `<div class="pext"><a href="${u.google}" target="_blank" rel="noopener">구글지도</a><a href="${u.kakao}" target="_blank" rel="noopener">카카오맵</a><a href="${u.route}" target="_blank" rel="noopener">카카오 길찾기</a></div>`; };
 function popRec(r) {
   return `<b>${esc(r.tag || r.no)}</b> <small>${esc(r.no)}</small><br>${esc(r.species)} · ${esc(r.symptom || '증상 미기록')}<br>${esc(r.diag)} · ${esc(r.done)}${r.nph ? ` · 사진 ${r.nph}` : ''}
-  <div class="pbtn"><button data-act="edit" data-id="${esc(r.id)}">수정</button><button data-act="go" data-id="${esc(r.id)}">찾아가기</button></div>`;
+  <div class="pbtn"><button data-act="edit" data-id="${esc(r.id)}">수정</button><button data-act="go" data-id="${esc(r.id)}">찾아가기</button></div>${extRow(r.lat, r.lng, r.tag || r.no)}`;
 }
 function popTgt(t) {
   return `<b>예찰 대상 ${esc(t.name)}</b><br>상태: ${esc(t.st)}
-  <div class="pbtn"><button data-act="treg" data-id="${esc(t.id)}" class="pri">감염목 등록</button><button data-act="tok" data-id="${esc(t.id)}">이상 없음</button><button data-act="gotgt" data-id="${esc(t.id)}">찾아가기</button></div>`;
+  <div class="pbtn"><button data-act="treg" data-id="${esc(t.id)}" class="pri">감염목 등록</button><button data-act="tok" data-id="${esc(t.id)}">이상 없음</button><button data-act="gotgt" data-id="${esc(t.id)}">찾아가기</button></div>${extRow(t.lat, t.lng, '예찰 ' + t.name)}`;
+}
+function openExt() {
+  if (!map) return;
+  const c = map.getCenter(), useFix = fix && map.distance(c, [fix.lat, fix.lng]) < 30;
+  const u = extLinks(c.lat, c.lng, useFix ? '현재 위치' : '지도 중심');
+  const a = (h, t, s) => `<a class="mbtn" href="${h}" target="_blank" rel="noopener">${t}${s ? `<small style="font-weight:400">${s}</small>` : ''}</a>`;
+  openSheet(`<div class="shead"><h2>다른 지도에서 보기</h2><button class="x" id="eX">닫기</button></div><div class="sbody">
+    <p class="note" style="margin-bottom:10px">${useFix ? '현재 위치' : '지금 보고 있는 지도 화면의 가운데'} <b>${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}</b>를 엽니다. 휴대폰에 앱이 설치되어 있으면 앱으로 열립니다.</p>
+    <div class="row">${a(u.google, '구글지도')}${a(u.kakao, '카카오맵 (다음지도)')}</div>
+    <div class="row">${a(u.road, '카카오 로드뷰')}${a(u.route, '카카오 길찾기')}</div>
+    <p class="note">구글·카카오 지도는 이용약관상 이 앱 지도 안에 직접 넣을 수 없어 해당 앱으로 연결합니다. 지적도는 오른쪽 위 지도 선택(겹친 네모)에서 켜고 끌 수 있습니다(브이월드 키 필요).</p>
+  </div>`, 'ext');
+  $('#eX').onclick = closeSheet;
+  $('#sheet').querySelectorAll('a').forEach(x => x.addEventListener('click', () => setTimeout(closeSheet, 300)));
 }
 function drawMarks() {
   if (!map) return;
@@ -455,7 +492,7 @@ function goTo(p) {
     if (!goLine) goLine = L.polyline([], {color: '#d7261e', weight: 3, dashArray: '6 6'}).addTo(map);
     if (fix) map.fitBounds([[fix.lat, fix.lng], [p.lat, p.lng]], {padding: [70, 70], maxZoom: 18}); else map.setView([p.lat, p.lng], 18);
   }
-  $('#gobar').hidden = false; $('#bLoc').style.bottom = '180px';
+  $('#gobar').hidden = false; $('#bLoc').style.bottom = '180px'; $('#bExt').style.bottom = '240px';
   $('#goN').textContent = p.name + ' 까지';
   updGo();
 }
@@ -487,7 +524,8 @@ $('#goC').onclick = async () => {
     toast('나침반을 켰습니다. 휴대폰을 수평으로 들어 주세요');
   } catch (e) { toast('이 기기에서는 나침반을 쓸 수 없습니다'); }
 };
-$('#goX').onclick = () => { goT = null; $('#gobar').hidden = true; $('#bLoc').style.bottom = ''; if (goLine) goLine.setLatLngs([]); };
+$('#bExt').onclick = openExt;
+$('#goX').onclick = () => { goT = null; $('#gobar').hidden = true; $('#bLoc').style.bottom = ''; $('#bExt').style.bottom = ''; if (goLine) goLine.setLatLngs([]); };
 
 // ───────── 등록·수정 양식
 let cur = null;
@@ -779,35 +817,130 @@ const toCSV = a => '﻿' + [COLS.map(c => cell(c[0])).join(','), ...a.map(r => C
 const toGeo = a => JSON.stringify({type: 'FeatureCollection', name: '재선충_감염목', crs: {type: 'name', properties: {name: 'urn:ogc:def:crs:OGC:1.3:CRS84'}},
   features: a.filter(r => r.lat != null).map(r => ({type: 'Feature', geometry: {type: 'Point', coordinates: [+r.lng.toFixed(7), +r.lat.toFixed(7)]}, properties: Object.fromEntries(COLS.map(c => [c[0], c[1](r) ?? '']))}))}, null, 1);
 const fname = ext => `감염목조사_${ymd().replace(/-/g, '')}.${ext}`;
-async function saveFile(blob, name) {
-  const file = new File([blob], name, {type: blob.type});
-  if (S.share && navigator.canShare && navigator.canShare({files: [file]})) {
-    try { await navigator.share({files: [file], title: name}); return; } catch (e) { if (e.name === 'AbortError') return; }
+
+// 엑셀(.xlsx) — JSZip으로 직접 생성 (머리글 굵게·고정, 숫자는 숫자로, PNU는 문자로)
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const colName = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1)/26); } return s; };
+const xe = v => String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const vlen = v => [...String(v ?? '')].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+function sheetXml(rows) {
+  const w = rows[0].map((_, ci) => Math.min(45, Math.max(6, ...rows.map(r => vlen(r[ci]))) + 2));
+  const data = rows.map((r, ri) => `<row r="${ri + 1}">` + r.map((v, ci) => {
+    if (v === '' || v == null) return '';
+    const ref = colName(ci) + (ri + 1), s = ri === 0 ? ' s="1"' : '';
+    return typeof v === 'number' && isFinite(v) ? `<c r="${ref}"${s}><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"${s}><is><t xml:space="preserve">${xe(v)}</t></is></c>`;
+  }).join('') + '</row>').join('');
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    + '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+    + `<cols>${w.map((x, i) => `<col min="${i + 1}" max="${i + 1}" width="${x}" customWidth="1"/>`).join('')}</cols><sheetData>${data}</sheetData></worksheet>`;
+}
+async function toXLSX(a) {
+  const sheets = [['감염목', [COLS.map(c => c[0]), ...a.map(r => COLS.map(c => c[1](r) ?? ''))]]];
+  if (T.length) sheets.push(['예찰대상', [['이름', '상태', '위도', '경도', 'X_EPSG5186', 'Y_EPSG5186', '연결 기록', '불러온 파일'],
+    ...T.map(t => { const p = toTM(t.lat, t.lng), r = R.find(x => x.id === t.rec); return [t.name, t.st, +t.lat.toFixed(7), +t.lng.toFixed(7), +p.x.toFixed(2), +p.y.toFixed(2), r ? (r.tag || r.no) : '', t.src || '']; })]]);
+  const z = new JSZip(), NS = 'http://schemas.openxmlformats.org';
+  z.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="${NS}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`);
+  z.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS}/package/2006/relationships"><Relationship Id="rId1" Type="${NS}/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  z.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${NS}/spreadsheetml/2006/main" xmlns:r="${NS}/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${s[0]}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`);
+  z.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS}/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${NS}/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rIdS" Type="${NS}/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`);
+  z.file('xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="${NS}/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="맑은 고딕"/></font><font><b/><sz val="11"/><name val="맑은 고딕"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCE8DF"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
+  sheets.forEach((s, i) => z.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s[1])));
+  return z.generateAsync({type: 'blob', mimeType: XLSX_MIME, compression: 'DEFLATE'});
+}
+
+// CAD 도면(.dxf, AutoCAD R12) — EPSG:5186 좌표(m), 상태별 레이어, 한글은 CP949(국내 CAD 표준)로 기록
+const DXL = {pos: ['PWD_POSITIVE', 1], sus: ['PWD_SUSPECT', 30], neg: ['PWD_NEGATIVE', 8], done: ['PWD_CONTROLLED', 5], tgt: ['PWD_DRONE_TARGET', 6], lbl: ['PWD_LABEL', 7]};
+const dxs = s => String(s ?? '').replace(/[\r\n]+/g, ' ');
+let cpMap = null;
+function toCP949(s) {
+  if (!cpMap) {   // 브라우저의 EUC-KR 해독기로 역변환표를 한 번 만든다
+    cpMap = new Map(); const d = new TextDecoder('euc-kr');
+    for (let a = 0x81; a <= 0xFE; a++) for (let b = 0x41; b <= 0xFE; b++) {
+      const c = d.decode(new Uint8Array([a, b]));
+      if (c.length === 1 && c !== '�' && !cpMap.has(c)) cpMap.set(c, [a, b]);
+    }
   }
+  const out = [];
+  for (const ch of s) { const k = ch.codePointAt(0); if (k < 0x80) out.push(k); else out.push(...(cpMap.get(ch) || [0x3F])); }
+  return new Uint8Array(out);
+}
+function toDXF(a) {
+  const pts = [...a.filter(r => r.lat != null).map(r => ({...toTM(r.lat, r.lng), lay: DXL[stateOf(r)][0], txt: r.tag || r.no, sub: [r.species, r.diag, r.done].filter(Boolean).join(' / ')})),
+    ...T.filter(t => t.st !== '등록').map(t => ({...toTM(t.lat, t.lng), lay: DXL.tgt[0], txt: t.name, sub: t.st}))];
+  // 그룹코드 10~59는 실수, 60~99(70·62 등)는 정수로 써야 CAD가 읽는다
+  const o = [], g = (c, v) => o.push(String(c), typeof v === 'number' ? (c >= 10 && c < 60 ? v.toFixed(3) : String(Math.round(v))) : String(v));
+  const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+  g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$DWGCODEPAGE'); g(3, 'ANSI_949');
+  const ext = (v, f, d) => v.length ? f(...v) : d;
+  g(9, '$EXTMIN'); g(10, ext(xs, Math.min, 0) - 10); g(20, ext(ys, Math.min, 0) - 10); g(9, '$EXTMAX'); g(10, ext(xs, Math.max, 0) + 10); g(20, ext(ys, Math.max, 0) + 10); g(0, 'ENDSEC');
+  g(0, 'SECTION'); g(2, 'TABLES');
+  g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 1); g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0); g(0, 'ENDTAB');
+  const ls = Object.values(DXL);
+  g(0, 'TABLE'); g(2, 'LAYER'); g(70, ls.length); for (const [n, c] of ls) { g(0, 'LAYER'); g(2, n); g(70, 0); g(62, c); g(6, 'CONTINUOUS'); } g(0, 'ENDTAB');
+  g(0, 'TABLE'); g(2, 'STYLE'); g(70, 1); g(0, 'STYLE'); g(2, 'KOR'); g(70, 0); g(40, 0); g(41, 1); g(50, 0); g(71, 0); g(42, 1.5); g(3, 'malgun.ttf'); g(4, ''); g(0, 'ENDTAB');
+  g(0, 'ENDSEC');
+  g(0, 'SECTION'); g(2, 'ENTITIES');
+  for (const p of pts) {
+    g(0, 'POINT'); g(8, p.lay); g(10, p.x); g(20, p.y); g(30, 0);
+    g(0, 'CIRCLE'); g(8, p.lay); g(10, p.x); g(20, p.y); g(30, 0); g(40, 1);
+    g(0, 'TEXT'); g(8, DXL.lbl[0]); g(10, p.x + 1.5); g(20, p.y + 0.3); g(30, 0); g(40, 1.2); g(1, dxs(p.txt)); g(7, 'KOR');
+    if (p.sub) { g(0, 'TEXT'); g(8, DXL.lbl[0]); g(10, p.x + 1.5); g(20, p.y - 1.4); g(30, 0); g(40, 0.8); g(1, dxs(p.sub)); g(7, 'KOR'); }
+  }
+  g(0, 'ENDSEC'); g(0, 'EOF');
+  return toCP949(o.join('\r\n') + '\r\n');
+}
+
+// 파일 전달: 카카오톡·메일 등 공유창 또는 기기에 저장
+function download(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  toast(`${name} 저장`);
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast(`${name} 저장 — 휴대폰의 '다운로드' 폴더를 확인하세요`);
+}
+const kb = n => n < 1048576 ? `${Math.max(1, Math.round(n/1024))} KB` : `${(n/1048576).toFixed(1)} MB`;
+function deliver(blob, name, note) {
+  const file = new File([blob], name, {type: blob.type || 'application/octet-stream'});
+  let can = false; try { can = !!(navigator.canShare && navigator.canShare({files: [file]})); } catch (e) {}
+  const ext = name.split('.').pop();
+  openSheet(`<div class="shead"><h2>파일 준비 완료</h2><button class="x" id="dX">닫기</button></div><div class="sbody">
+    <div class="box"><b style="word-break:break-all">${esc(name)}</b><br><small>${kb(blob.size)}${note ? ' · ' + esc(note) : ''}</small></div>
+    ${can ? '<div class="row" style="margin-bottom:8px"><button class="mbtn pri" id="dShare">카카오톡 · 메일 등으로 보내기</button></div>'
+      : `<p class="note" style="margin-bottom:10px">이 브라우저는 .${esc(ext)} 파일을 앱으로 바로 보내는 기능을 지원하지 않습니다. 아래 [기기에 저장] 후 카카오톡의 <b>＋ → 파일</b>, 또는 메일의 <b>파일 첨부</b>에서 '다운로드' 폴더의 파일을 고르세요.</p>`}
+    <div class="row"><button class="mbtn" id="dSave">기기에 저장 (다운로드)</button></div>
+  </div>`, 'deliver');
+  $('#dX').onclick = closeSheet;
+  $('#dSave').onclick = () => download(blob, name);
+  if (can) $('#dShare').onclick = async () => {
+    try { await navigator.share({files: [file], title: name}); toast('보냈습니다'); }
+    catch (e) { if (e.name !== 'AbortError') toast('보내기에 실패했습니다. [기기에 저장] 후 첨부해 주세요'); }
+  };
 }
 const b64 = blob => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(blob); });
 async function exportAs(kind) {
   const a = pickRecs();
-  if (!a.length && kind !== 'backup') return toast('내보낼 기록이 없습니다');
-  if (kind === 'csv') return saveFile(new Blob([toCSV(a)], {type: 'text/csv'}), fname('csv'));
-  if (kind === 'geo') return saveFile(new Blob([toGeo(a)], {type: 'application/geo+json'}), fname('geojson'));
-  if (kind === 'zip') {
-    if (!window.JSZip) return toast('ZIP 도구를 불러오지 못했습니다. 인터넷 연결 후 다시 시도하세요');
-    toast('ZIP 만드는 중…');
-    const z = new JSZip(); z.file(fname('csv'), toCSV(a)); z.file(fname('geojson'), toGeo(a));
-    for (const r of a) (await photosOf(r.id)).forEach((p, i) => z.file(`사진/${(r.tag || r.no).replace(/[\\/:*?"<>|]/g, '_')}_${r.no}_${i + 1}.jpg`, p.blob));
-    return saveFile(await z.generateAsync({type: 'blob'}), fname('zip'));
-  }
-  if (kind === 'backup') {
-    toast('백업 파일 만드는 중…');
-    const ph = await all('photo');
-    const out = {app: 'pwd-survey', v: 1, at: Date.now(), records: R, targets: T, photos: await Promise.all(ph.map(async p => ({id: p.id, rec: p.rec, takenAt: p.takenAt, data: await b64(p.blob)})))};
-    return saveFile(new Blob([JSON.stringify(out)], {type: 'application/json'}), `감염목조사_백업_${ymd().replace(/-/g, '')}.json`);
-  }
+  if (!a.length && kind !== 'backup' && !(kind === 'dxf' && T.length)) return toast('내보낼 기록이 없습니다');
+  const needZip = ['xlsx', 'zip'].includes(kind);
+  if (needZip && !window.JSZip) return toast('압축 도구를 불러오지 못했습니다. 인터넷 연결 후 앱을 다시 열어 주세요');
+  try {
+    if (kind === 'csv') return deliver(new Blob([toCSV(a)], {type: 'text/csv'}), fname('csv'), `${a.length}건 · 엑셀에서 열림`);
+    if (kind === 'xlsx') { toast('엑셀 파일 만드는 중…'); return deliver(await toXLSX(a), fname('xlsx'), `${a.length}건`); }
+    if (kind === 'dxf') return deliver(new Blob([toDXF(a)], {type: 'application/dxf'}), fname('dxf'), '좌표 EPSG:5186(m)');
+    if (kind === 'geo') return deliver(new Blob([toGeo(a)], {type: 'application/geo+json'}), fname('geojson'), `${a.length}건 · WGS84`);
+    if (kind === 'zip') {
+      toast('ZIP 만드는 중…');
+      const z = new JSZip();
+      z.file(fname('xlsx'), await toXLSX(a)); z.file(fname('csv'), toCSV(a)); z.file(fname('geojson'), toGeo(a)); z.file(fname('dxf'), toDXF(a));
+      let n = 0;
+      for (const r of a) (await photosOf(r.id)).forEach((p, i) => { n++; z.file(`사진/${(r.tag || r.no).replace(/[\\/:*?"<>|]/g, '_')}_${r.no}_${i + 1}.jpg`, p.blob); });
+      return deliver(await z.generateAsync({type: 'blob', mimeType: 'application/zip'}), fname('zip'), `엑셀·CSV·DXF·GeoJSON + 사진 ${n}장`);
+    }
+    if (kind === 'backup') {
+      toast('백업 파일 만드는 중…');
+      const ph = await all('photo');
+      const out = {app: 'pwd-survey', v: 1, at: Date.now(), records: R, targets: T, photos: await Promise.all(ph.map(async p => ({id: p.id, rec: p.rec, takenAt: p.takenAt, data: await b64(p.blob)})))};
+      return deliver(new Blob([JSON.stringify(out)], {type: 'application/json'}), `감염목조사_백업_${ymd().replace(/-/g, '')}.json`, `기록 ${R.length}건 · 사진 ${ph.length}장`);
+    }
+  } catch (e) { toast('파일을 만들지 못했습니다: ' + e.message); }
 }
 
 // ───────── 가져오기 (예찰 좌표 CSV/GeoJSON, 백업 복원)
@@ -889,15 +1022,16 @@ $('#bMenu').onclick = async () => {
   openSheet(`<div class="shead"><h2>메뉴</h2><button class="x" id="mX">닫기</button></div><div class="sbody">
     <div class="mgrp"><h3>내보내기</h3>
       <div class="row"><select id="exW" class="mbtn" aria-label="내보낼 범위"><option value="all">전체 기록 (${R.length})</option><option value="today">오늘 조사분</option></select></div>
-      <div class="row"><button class="mbtn" data-ex="csv">엑셀용 CSV</button><button class="mbtn" data-ex="geo">QGIS용 GeoJSON</button></div>
-      <div class="row"><button class="mbtn" data-ex="zip">사진 포함 ZIP</button><button class="mbtn" data-ex="backup">전체 백업(JSON)</button></div>
-      <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sShare"${S.share ? ' checked' : ''}> 파일을 저장하지 않고 공유창(카카오톡·메일 등)으로 보내기</label></div>
+      <div class="row"><button class="mbtn" data-ex="xlsx">엑셀 (.xlsx)</button><button class="mbtn" data-ex="dxf">CAD 도면 (.dxf)</button></div>
+      <div class="row"><button class="mbtn" data-ex="csv">CSV</button><button class="mbtn" data-ex="geo">QGIS용 GeoJSON</button></div>
+      <div class="row"><button class="mbtn" data-ex="zip">전체 묶음 ZIP (사진 포함)</button><button class="mbtn" data-ex="backup">백업 (JSON)</button></div>
+      <p class="note">파일을 만든 뒤 <b>카카오톡·메일 등으로 보내기</b> 또는 <b>기기에 저장</b>을 고릅니다. DXF는 EPSG:5186(중부원점, m) 좌표로 상태별 레이어에 그려집니다.</p></div>
     <div class="mgrp"><h3>가져오기</h3>
       <label class="mbtn btn">드론·항공 예찰 좌표 불러오기 (CSV·GeoJSON)<input type="file" id="imT" accept=".csv,.txt,.geojson,.json" hidden></label>
       <p class="note">열 이름에 위도/경도 또는 X/Y(EPSG:5186)가 있으면 됩니다. 엑셀에서 저장한 CSV도 그대로 읽습니다.</p>
       <div class="row" style="margin-top:6px"><label class="mbtn btn">백업 파일로 복원<input type="file" id="imB" accept=".json" hidden></label>${T.length ? '<button class="mbtn danger" id="tClr">예찰 대상 모두 지우기</button>' : ''}</div></div>
     <div class="mgrp"><h3>설정</h3>
-      <label class="fld"><span>브이월드 API 키 (선택 · 고해상도 위성지도 + 행정구역·지번 자동 입력)</span><input id="sV" value="${esc(S.vkey || '')}" placeholder="vworld.kr에서 발급한 키" autocomplete="off"></label>
+      <label class="fld"><span>브이월드 API 키 (선택 · 고해상도 위성지도 · 지적도 + 행정구역·지번 자동 입력)</span><input id="sV" value="${esc(S.vkey || '')}" placeholder="vworld.kr에서 발급한 키" autocomplete="off"></label>
       <div class="row" style="margin-bottom:6px"><button class="mbtn" id="bFill">주소 빈 기록 채우기${R.filter(r => r.addrPending).length ? ` (대기 ${R.filter(r => r.addrPending).length}건)` : ''}</button><button class="mbtn" id="bTestK">키 확인</button></div>
       <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sStamp"${S.stamp ? ' checked' : ''}> 사진에 촬영일시·좌표·번호 표시</label>
       ${installEv ? '<div class="row" style="margin-top:8px"><button class="mbtn pri" id="bInst">홈 화면에 앱 설치</button></div>' : ''}
@@ -906,7 +1040,6 @@ $('#bMenu').onclick = async () => {
   </div>`, 'menu');
   $('#mX').onclick = closeSheet;
   document.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => exportAs(b.dataset.ex));
-  $('#sShare').onchange = e => { S.share = e.target.checked; saveS(); };
   $('#sStamp').onchange = e => { S.stamp = e.target.checked; saveS(); };
   $('#sV').onchange = e => { S.vkey = e.target.value.trim(); if (!S.vkey && /브이월드/.test(S.layer || '')) S.layer = ''; saveS(); buildLayers(); toast(S.vkey ? '브이월드 지도를 추가했습니다' : '브이월드 키를 지웠습니다'); };
   $('#bFill').onclick = () => { closeSheet(); fillPending(true); };
