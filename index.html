@@ -253,18 +253,37 @@ const photosOf = id => tx('photo', 'readonly', o => o.index('rec').getAll(id)).t
 let R = [], T = [];
 async function load() { R = await all('rec') || []; T = await all('tgt') || []; refresh(); }
 
-// ───────── 좌표계: WGS84 ↔ EPSG:5186 (GRS80 TM 중부원점, 가산 200000/600000)
-const A = 6378137, Fl = 1/298.257222101, E2 = 2*Fl - Fl*Fl, EP2 = E2/(1-E2), K0 = 1, LAT0 = 38*Math.PI/180, LON0 = 127*Math.PI/180, FE = 200000, FN = 600000;
+// ───────── 좌표계: WGS84 ↔ 세계측지계(GRS80) TM — 원점은 메뉴에서 선택 (기본 중부원점 EPSG:5186)
+// X = 동쪽 방향(Easting), Y = 북쪽 방향(Northing) — QGIS·CAD 기준
+const CRSS = {
+  5186: {n: '세계측지계 중부원점', lon0: 127, k: 1, fe: 200000, fn: 600000},
+  5187: {n: '세계측지계 동부원점', lon0: 129, k: 1, fe: 200000, fn: 600000},
+  5185: {n: '세계측지계 서부원점', lon0: 125, k: 1, fe: 200000, fn: 600000},
+  5188: {n: '세계측지계 동해원점', lon0: 131, k: 1, fe: 200000, fn: 600000},
+  5179: {n: '세계측지계 UTM-K', lon0: 127.5, k: 0.9996, fe: 1000000, fn: 2000000}
+};
+const crsCode = () => CRSS[S.crs] ? +S.crs : 5186;
+const crsName = (c = crsCode()) => `${CRSS[c].n} (EPSG:${c})`;
+// 현재 위치(또는 지도 중심)의 경도로 맞는 원점을 안내 — 서부 124~126, 중부 126~128, 동부 128~130, 동해 130~
+function crsHint() {
+  const p = typeof fix !== 'undefined' && fix ? fix : (typeof map !== 'undefined' && map ? map.getCenter() : null);
+  if (!p) return '';
+  const lng = p.lng, c = lng < 126 ? 5185 : lng < 128 ? 5186 : lng < 130 ? 5187 : 5188;
+  return c === crsCode() || crsCode() === 5179 ? '' : `현재 위치(동경 ${lng.toFixed(2)}°)는 <b>${CRSS[c].n}</b> 구역입니다. 기관 제출 기준에 맞춰 고르세요. `;
+}
+const A = 6378137, Fl = 1/298.257222101, E2 = 2*Fl - Fl*Fl, EP2 = E2/(1-E2), LAT0 = 38*Math.PI/180;
 const mer = p => A*((1 - E2/4 - 3*E2*E2/64 - 5*E2**3/256)*p - (3*E2/8 + 3*E2*E2/32 + 45*E2**3/1024)*Math.sin(2*p) + (15*E2*E2/256 + 45*E2**3/1024)*Math.sin(4*p) - (35*E2**3/3072)*Math.sin(6*p));
 const M0 = mer(LAT0);
-function toTM(lat, lng) {
+function toTM(lat, lng, code = crsCode()) {
+  const {lon0, k: K0, fe: FE, fn: FN} = CRSS[code], LON0 = lon0*Math.PI/180;
   const p = lat*Math.PI/180, l = lng*Math.PI/180, s = Math.sin(p), c = Math.cos(p), t = Math.tan(p);
   const N = A/Math.sqrt(1 - E2*s*s), Tt = t*t, C = EP2*c*c, a = (l - LON0)*c;
   const x = K0*N*(a + (1 - Tt + C)*a**3/6 + (5 - 18*Tt + Tt*Tt + 72*C - 58*EP2)*a**5/120);
   const y = K0*(mer(p) - M0 + N*t*(a*a/2 + (5 - Tt + 9*C + 4*C*C)*a**4/24 + (61 - 58*Tt + Tt*Tt + 600*C - 330*EP2)*a**6/720));
   return {x: FE + x, y: FN + y};
 }
-function fromTM(X, Y) {
+function fromTM(X, Y, code = crsCode()) {
+  const {lon0, k: K0, fe: FE, fn: FN} = CRSS[code], LON0 = lon0*Math.PI/180;
   const M = M0 + (Y - FN)/K0, mu = M/(A*(1 - E2/4 - 3*E2*E2/64 - 5*E2**3/256));
   const e1 = (1 - Math.sqrt(1 - E2))/(1 + Math.sqrt(1 - E2));
   const p1 = mu + (3*e1/2 - 27*e1**3/32)*Math.sin(2*mu) + (21*e1*e1/16 - 55*e1**4/32)*Math.sin(4*mu) + (151*e1**3/96)*Math.sin(6*mu) + (1097*e1**4/512)*Math.sin(8*mu);
@@ -639,7 +658,7 @@ function renderLoc(msg) {
   const tm = toTM(l.lat, l.lng);
   const c = l.acc == null ? '' : l.acc <= 10 ? '#2e9e4f' : l.acc <= 30 ? '#f08c00' : '#d7261e';
   el.innerHTML = `<b>${l.lat.toFixed(6)}, ${l.lng.toFixed(6)}</b> ${l.acc != null ? `<span style="color:${c};font-weight:700">±${l.acc}m</span>` : ''}
-    <small>${esc(l.src)} · EPSG:5186 X ${tm.x.toFixed(1)} / Y ${tm.y.toFixed(1)}</small>`;
+    <small>${esc(l.src)} · ${esc(CRSS[crsCode()].n)} X ${tm.x.toFixed(1)} / Y ${tm.y.toFixed(1)}</small>`;
 }
 function avgFix() {
   const c0 = cur, pts = []; let s = 10;
@@ -804,7 +823,8 @@ const COLS = [
   ['시도', r => r.sido], ['시군구', r => r.sigungu], ['읍면동', r => r.emd], ['리', r => r.ri], ['지번', r => r.jibun],
   ['지목', r => r.jimok], ['PNU', r => r.pnu], ['주소상태', r => r.addrPending ? '조회 대기' : r.addrNone ? '필지 없음' : ''],
   ['위도', r => r.lat == null ? '' : +r.lat.toFixed(7)], ['경도', r => r.lng == null ? '' : +r.lng.toFixed(7)],
-  ['X_EPSG5186', r => r.lat == null ? '' : +toTM(r.lat, r.lng).x.toFixed(2)], ['Y_EPSG5186', r => r.lat == null ? '' : +toTM(r.lat, r.lng).y.toFixed(2)],
+  ['X좌표(m)', r => r.lat == null ? '' : +toTM(r.lat, r.lng).x.toFixed(2)], ['Y좌표(m)', r => r.lat == null ? '' : +toTM(r.lat, r.lng).y.toFixed(2)],
+  ['좌표계', r => r.lat == null ? '' : crsName()],
   ['위치오차_m', r => r.acc ?? ''], ['위치출처', r => r.locSrc],
   ...F.filter(f => f.k !== 'tag').map(f => [f.l, r => r[f.k]]),
   ['사진수', r => r.nph || 0], ['수정일시', r => fmtDT(r.updatedAt)]
@@ -836,8 +856,8 @@ function sheetXml(rows) {
 }
 async function toXLSX(a) {
   const sheets = [['감염목', [COLS.map(c => c[0]), ...a.map(r => COLS.map(c => c[1](r) ?? ''))]]];
-  if (T.length) sheets.push(['예찰대상', [['이름', '상태', '위도', '경도', 'X_EPSG5186', 'Y_EPSG5186', '연결 기록', '불러온 파일'],
-    ...T.map(t => { const p = toTM(t.lat, t.lng), r = R.find(x => x.id === t.rec); return [t.name, t.st, +t.lat.toFixed(7), +t.lng.toFixed(7), +p.x.toFixed(2), +p.y.toFixed(2), r ? (r.tag || r.no) : '', t.src || '']; })]]);
+  if (T.length) sheets.push(['예찰대상', [['이름', '상태', '위도', '경도', 'X좌표(m)', 'Y좌표(m)', '좌표계', '연결 기록', '불러온 파일'],
+    ...T.map(t => { const p = toTM(t.lat, t.lng), r = R.find(x => x.id === t.rec); return [t.name, t.st, +t.lat.toFixed(7), +t.lng.toFixed(7), +p.x.toFixed(2), +p.y.toFixed(2), crsName(), r ? (r.tag || r.no) : '', t.src || '']; })]]);
   const z = new JSZip(), NS = 'http://schemas.openxmlformats.org';
   z.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="${NS}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`);
   z.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS}/package/2006/relationships"><Relationship Id="rId1" Type="${NS}/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
@@ -848,7 +868,7 @@ async function toXLSX(a) {
   return z.generateAsync({type: 'blob', mimeType: XLSX_MIME, compression: 'DEFLATE'});
 }
 
-// CAD 도면(.dxf, AutoCAD R12) — EPSG:5186 좌표(m), 상태별 레이어, 한글은 CP949(국내 CAD 표준)로 기록
+// CAD 도면(.dxf, AutoCAD R12) — 선택한 세계측지계 TM 좌표(m), 상태별 레이어, 한글은 CP949(국내 CAD 표준)로 기록
 const DXL = {pos: ['PWD_POSITIVE', 1], sus: ['PWD_SUSPECT', 30], neg: ['PWD_NEGATIVE', 8], done: ['PWD_CONTROLLED', 5], tgt: ['PWD_DRONE_TARGET', 6], lbl: ['PWD_LABEL', 7]};
 const dxs = s => String(s ?? '').replace(/[\r\n]+/g, ' ');
 let cpMap = null;
@@ -924,7 +944,7 @@ async function exportAs(kind) {
   try {
     if (kind === 'csv') return deliver(new Blob([toCSV(a)], {type: 'text/csv'}), fname('csv'), `${a.length}건 · 엑셀에서 열림`);
     if (kind === 'xlsx') { toast('엑셀 파일 만드는 중…'); return deliver(await toXLSX(a), fname('xlsx'), `${a.length}건`); }
-    if (kind === 'dxf') return deliver(new Blob([toDXF(a)], {type: 'application/dxf'}), fname('dxf'), '좌표 EPSG:5186(m)');
+    if (kind === 'dxf') return deliver(new Blob([toDXF(a)], {type: 'application/dxf'}), fname('dxf'), '좌표 ' + crsName());
     if (kind === 'geo') return deliver(new Blob([toGeo(a)], {type: 'application/geo+json'}), fname('geojson'), `${a.length}건 · WGS84`);
     if (kind === 'zip') {
       toast('ZIP 만드는 중…');
@@ -964,15 +984,16 @@ function parseCSV(t) {
   return rows.filter(r => r.some(x => x.trim()));
 }
 function ptFrom(a, b, hint) {
-  // a,b: 숫자 두 개. 위경도(도) 또는 EPSG:5186(m) 자동 판별
+  // a,b: 숫자 두 개. 위경도(도) 또는 세계측지계 TM(m, 메뉴에서 고른 원점) 자동 판별. 100만 이상이면 UTM-K로 봄
   if (a == null || b == null) return null;
   if (Math.abs(a) <= 180 && Math.abs(b) <= 180) {
     const p = hint === 'latlng' ? {lat: a, lng: b} : {lat: b, lng: a};
     if (inKorea(p)) return p;
     const s = {lat: p.lng, lng: p.lat}; return inKorea(s) ? s : null;
   }
-  const p = fromTM(a, b); if (inKorea(p)) return p;
-  const s = fromTM(b, a); return inKorea(s) ? s : null;
+  const code = Math.max(a, b) > 1200000 ? 5179 : crsCode();
+  const p = fromTM(a, b, code); if (inKorea(p)) return p;
+  const s = fromTM(b, a, code); return inKorea(s) ? s : null;
 }
 async function importTargets(file) {
   const txt = await readText(file), src = file.name, out = []; let skip = 0;
@@ -1025,12 +1046,14 @@ $('#bMenu').onclick = async () => {
       <div class="row"><button class="mbtn" data-ex="xlsx">엑셀 (.xlsx)</button><button class="mbtn" data-ex="dxf">CAD 도면 (.dxf)</button></div>
       <div class="row"><button class="mbtn" data-ex="csv">CSV</button><button class="mbtn" data-ex="geo">QGIS용 GeoJSON</button></div>
       <div class="row"><button class="mbtn" data-ex="zip">전체 묶음 ZIP (사진 포함)</button><button class="mbtn" data-ex="backup">백업 (JSON)</button></div>
-      <p class="note">파일을 만든 뒤 <b>카카오톡·메일 등으로 보내기</b> 또는 <b>기기에 저장</b>을 고릅니다. DXF는 EPSG:5186(중부원점, m) 좌표로 상태별 레이어에 그려집니다.</p></div>
+      <p class="note">파일을 만든 뒤 <b>카카오톡·메일 등으로 보내기</b> 또는 <b>기기에 저장</b>을 고릅니다. X·Y 좌표는 <b>${esc(crsName())}</b>로 나갑니다(아래 설정에서 변경).</p></div>
     <div class="mgrp"><h3>가져오기</h3>
       <label class="mbtn btn">드론·항공 예찰 좌표 불러오기 (CSV·GeoJSON)<input type="file" id="imT" accept=".csv,.txt,.geojson,.json" hidden></label>
-      <p class="note">열 이름에 위도/경도 또는 X/Y(EPSG:5186)가 있으면 됩니다. 엑셀에서 저장한 CSV도 그대로 읽습니다.</p>
+      <p class="note">열 이름에 위도/경도 또는 X/Y가 있으면 됩니다. X/Y는 아래 설정의 좌표계(지금: ${esc(CRSS[crsCode()].n)})로 읽고, 100만 이상 큰 값은 UTM-K로 읽습니다. 엑셀에서 저장한 CSV도 그대로 읽습니다.</p>
       <div class="row" style="margin-top:6px"><label class="mbtn btn">백업 파일로 복원<input type="file" id="imB" accept=".json" hidden></label>${T.length ? '<button class="mbtn danger" id="tClr">예찰 대상 모두 지우기</button>' : ''}</div></div>
     <div class="mgrp"><h3>설정</h3>
+      <label class="fld"><span>X·Y 좌표계 (세계측지계 GRS80)</span><select id="sCrs">${[5186, 5187, 5185, 5188, 5179].map(c => `<option value="${c}"${+c === crsCode() ? ' selected' : ''}>${esc(crsName(+c))}${+c === 5186 ? ' — 기본' : ''}</option>`).join('')}</select></label>
+      <p class="note" style="margin:-4px 0 10px">${crsHint()}X=동쪽 방향, Y=북쪽 방향(QGIS·CAD 기준). 화면·엑셀·CSV·DXF에 모두 적용되고, 위도·경도는 항상 함께 저장됩니다.</p>
       <label class="fld"><span>브이월드 API 키 (선택 · 고해상도 위성지도 · 지적도 + 행정구역·지번 자동 입력)</span><input id="sV" value="${esc(S.vkey || '')}" placeholder="vworld.kr에서 발급한 키" autocomplete="off"></label>
       <div class="row" style="margin-bottom:6px"><button class="mbtn" id="bFill">주소 빈 기록 채우기${R.filter(r => r.addrPending).length ? ` (대기 ${R.filter(r => r.addrPending).length}건)` : ''}</button><button class="mbtn" id="bTestK">키 확인</button></div>
       <label class="note" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sStamp"${S.stamp ? ' checked' : ''}> 사진에 촬영일시·좌표·번호 표시</label>
@@ -1041,6 +1064,7 @@ $('#bMenu').onclick = async () => {
   $('#mX').onclick = closeSheet;
   document.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => exportAs(b.dataset.ex));
   $('#sStamp').onchange = e => { S.stamp = e.target.checked; saveS(); };
+  $('#sCrs').onchange = e => { S.crs = +e.target.value; saveS(); toast(`좌표계: ${crsName()}`); $('#bMenu').onclick().then(() => $('#sCrs').scrollIntoView({block: 'center'})); };
   $('#sV').onchange = e => { S.vkey = e.target.value.trim(); if (!S.vkey && /브이월드/.test(S.layer || '')) S.layer = ''; saveS(); buildLayers(); toast(S.vkey ? '브이월드 지도를 추가했습니다' : '브이월드 키를 지웠습니다'); };
   $('#bFill').onclick = () => { closeSheet(); fillPending(true); };
   $('#bTestK').onclick = async () => {

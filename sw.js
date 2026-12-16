@@ -1,7 +1,7 @@
 // 오프라인 지원 서비스워커
 // - 앱 파일·라이브러리: 먼저 캐시에서 (없으면 네트워크)
 // - 지도 타일: 네트워크 우선, 실패하면 캐시 (본 적 있는 타일만 오프라인 표시)
-const APP = 'pwd-app-v3';
+const APP = 'pwd-app-v4';
 const TILES = 'pwd-tiles-v1';
 const MAX_TILES = 4000;
 const SHELL = [
