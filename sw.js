@@ -3,7 +3,7 @@
 // - 라이브러리(cdnjs, 버전 고정 주소): 캐시 우선
 // - 지도 타일: 네트워크 우선, 실패하면 캐시 (본 적 있는 타일만 오프라인 표시)
 // - ?fresh= 붙은 요청(업데이트 확인용)은 서비스워커를 거치지 않음
-const APP = 'pwd-app-v6';
+const APP = 'pwd-app-v7';
 const TILES = 'pwd-tiles-v1';
 const MAX_TILES = 4000;
 const NET_WAIT = 4000;

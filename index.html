@@ -34,6 +34,18 @@ header{flex-wrap:wrap;row-gap:4px}
 #hAd{font-weight:700;font-size:13px}#hAd:empty{display:none}#hAd.dim{font-weight:400;opacity:.75}
 #bLoc{flex-direction:column;gap:0;font-size:10px;font-weight:700;line-height:1}
 #bLoc.on{background:#1a73e8;color:#fff}
+#bTrk{position:absolute;z-index:500;left:10px;top:10px;min-height:40px;padding:6px 14px 6px 10px;border:0;border-radius:99px;background:var(--bg);color:var(--ink);box-shadow:0 2px 10px #0005;font-weight:700;font-size:14px;display:flex;align-items:center;gap:7px;font-variant-numeric:tabular-nums;max-width:calc(100% - 80px)}
+#bTrk i{width:12px;height:12px;border-radius:50%;background:#d7261e;flex:none}
+#bTrk.rec{background:#d7261e;color:#fff}#bTrk.rec i{background:#fff;border-radius:2px;animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+body.picking #bTrk{display:none}
+.trow{display:flex;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line)}
+.trow label{flex:1;min-width:0;display:flex;gap:8px;align-items:flex-start}
+.trow label span{min-width:0}.trow b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow small{color:var(--mut);font-size:12.5px}
+.trow input{width:20px;height:20px;margin-top:2px;flex:none}
+.trow button{min-height:38px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--pan);font-weight:600;font-size:13.5px}
+.trow button.danger{color:var(--red)}
 @media(max-width:400px){header{gap:6px;padding-left:10px;padding-right:10px}header b{font-size:16px}.pill{padding:4px 8px}}
 .pill{font-size:13px;font-weight:600;padding:4px 10px;border-radius:99px;background:#ffffff26;white-space:nowrap}
 .pill.ok{background:#2e9e4f}.pill.mid{background:var(--amb)}.pill.bad{background:var(--red)}
@@ -164,6 +176,7 @@ details.box summary{font-weight:700;cursor:pointer;min-height:32px}
     <svg id="cross" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="9" fill="none" stroke="#d7261e" stroke-width="3"/><path d="M22 0v14M22 30v14M0 22h14M30 22h14" stroke="#d7261e" stroke-width="3"/><circle cx="22" cy="22" r="10.5" fill="none" stroke="#fff" stroke-width="1"/></svg>
     <button id="bLoc" class="fab" aria-label="내 위치로 이동 (한 번 더 누르면 따라가기 끔)"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="8"/></svg>내 위치</button>
     <button id="bExt" class="fab" aria-label="구글지도·카카오맵에서 보기">다른<br>지도</button>
+    <button id="bTrk" type="button" aria-label="이동 경로(트랙) 기록 시작·종료"><i></i>트랙 기록</button>
     <div id="pickbar" class="bar" hidden><p>지도를 움직여 <b>빨간 십자</b>를 나무 위치에 맞추세요.</p><button id="pkNo">취소</button><button id="pkOk" class="pri">이 위치로 지정</button></div>
     <div id="gobar" class="bar" hidden>
       <svg id="arrow" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="27" fill="#d7261e"/><path d="M28 8l12 30-12-7-12 7z" fill="#fff"/></svg>
@@ -199,7 +212,7 @@ details.box summary{font-weight:700;cursor:pointer;min-height:32px}
 <script>
 {
 // ───────── 앱 버전 — 고칠 때마다 올리고, sw.js의 캐시 이름(APP)도 함께 올린다
-const APP_VER = '1.6.0', APP_DATE = '2026-12-16';
+const APP_VER = '1.7.0', APP_DATE = '2026-12-18';
 // ───────── 기본 도구
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -245,13 +258,15 @@ const saveS = () => { try { localStorage.setItem('pwd-set', JSON.stringify(S)); 
 let dbp;
 function db() {
   return dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('pwd-survey', 1);
+    const r = indexedDB.open('pwd-survey', 2);   // v2: 트랙(trk) 저장소 추가
     r.onupgradeneeded = () => {
-      const d = r.result;
-      d.createObjectStore('rec', {keyPath:'id'});
-      d.createObjectStore('photo', {keyPath:'id'}).createIndex('rec', 'rec');
-      d.createObjectStore('tgt', {keyPath:'id'});
+      const d = r.result, has = n => d.objectStoreNames.contains(n);
+      if (!has('rec')) d.createObjectStore('rec', {keyPath:'id'});
+      if (!has('photo')) d.createObjectStore('photo', {keyPath:'id'}).createIndex('rec', 'rec');
+      if (!has('tgt')) d.createObjectStore('tgt', {keyPath:'id'});
+      if (!has('trk')) d.createObjectStore('trk', {keyPath:'id'});
     };
+    r.onblocked = () => toast('앱이 다른 창에도 열려 있습니다. 다른 창을 닫고 다시 열어 주세요');
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   }));
@@ -272,8 +287,8 @@ const del = (s, k) => tx(s, 'readwrite', o => o.delete(k));
 const clr = s => tx(s, 'readwrite', o => o.clear());
 const photosOf = id => tx('photo', 'readonly', o => o.index('rec').getAll(id)).then(a => (a || []).sort((x, y) => x.takenAt - y.takenAt));
 
-let R = [], T = [];
-async function load() { R = await all('rec') || []; T = await all('tgt') || []; refresh(); }
+let R = [], T = [], K = [];   // K: 트랙
+async function load() { R = await all('rec') || []; T = await all('tgt') || []; K = (await all('trk') || []).filter(k => !k.active); refresh(); }
 
 // ───────── 좌표계: WGS84 ↔ 세계측지계(GRS80) TM — 원점은 메뉴에서 선택 (기본 중부원점 EPSG:5186)
 // X = 동쪽 방향(Easting), Y = 북쪽 방향(Northing) — QGIS·CAD 기준
@@ -395,12 +410,13 @@ document.querySelectorAll('nav [data-v]').forEach(b => b.onclick = () => showVie
 
 // ───────── 지도
 const L = window.L;
-let map = null, gRec, gTgt, meDot, meAcc, goLine, lblOn = false, layerCtl;
+let map = null, gRec, gTgt, gTrk, meDot, meAcc, goLine, lblOn = false, layerCtl;
 const mk = {};
 if (L) {
   map = L.map('map', {preferCanvas: true, zoomControl: false}).setView(S.view ? S.view.c : [36.4, 127.9], S.view ? S.view.z : 7);
   L.control.zoom({position: 'bottomright'}).addTo(map);
   buildLayers();
+  gTrk = L.layerGroup().addTo(map);
   gTgt = L.layerGroup().addTo(map);
   gRec = L.layerGroup().addTo(map);
   const leg = L.control({position: 'bottomleft'});
@@ -557,6 +573,7 @@ function startGps() {
     }
     firstFix = false;
     updHead();
+    trkAdd(fix);
     hooks.forEach(h => h(fix));
     updGo();
     if (view === 'list' && $('#so').value === 'near') renderList();
@@ -610,6 +627,109 @@ $('#goC').onclick = async () => {
 };
 $('#bExt').onclick = openExt;
 $('#goX').onclick = () => { goT = null; $('#gobar').hidden = true; $('#bLoc').style.bottom = ''; $('#bExt').style.bottom = ''; if (goLine) goLine.setLatLngs([]); };
+
+// ───────── 트랙(이동 경로) 기록
+// GPS 오차 줄이기: 오차 25m 넘는 점 버림 · 제자리 떨림(몇 m 안쪽) 버림 · 순간적으로 튀는 점(시속 180km 이상) 버림
+const TRK_ACC = 25, TRK_GAP = 120000, TRK_COL = '#ff3d00', TRK_SAVED = '#8e24aa';
+let trk = null, trkLine = null, wake = null, trkSaveT = 0;
+const fmtLen = m => m < 1000 ? `${Math.round(m)}m` : `${(m / 1000).toFixed(2)}km`;
+const fmtDur = ms => { const s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? `${h}시간 ${m}분` : m ? `${m}분 ${s % 60}초` : `${s}초`; };
+// 2분 넘게 끊긴 곳(화면 꺼짐 등)은 선을 나눈다
+function trkSegs(pts) { const out = []; let s = []; pts.forEach((p, i) => { if (i && p[2] - pts[i - 1][2] > TRK_GAP) { out.push(s); s = []; } s.push(p); }); if (s.length) out.push(s); return out; }
+const segLL = pts => trkSegs(pts).map(s => s.map(p => [p[0], p[1]]));
+function trkBtn() {
+  const b = $('#bTrk');
+  if (!trk) { b.className = ''; b.innerHTML = '<i></i>트랙 기록'; return; }
+  b.className = 'rec'; b.innerHTML = `<i></i>${fmtLen(trk.dist)} · ${fmtDur(Date.now() - trk.start)} <span style="font-weight:400;opacity:.85">■ 종료</span>`;
+}
+function trkDraw() {
+  if (!map) return;
+  if (!trk) { if (trkLine) { map.removeLayer(trkLine); trkLine = null; } return; }
+  if (!trkLine) trkLine = L.polyline([], {color: TRK_COL, weight: 5, opacity: .9, interactive: false}).addTo(map);
+  trkLine.setLatLngs(segLL(trk.pts));
+}
+function drawTracks() {
+  if (!gTrk) return;
+  gTrk.clearLayers();
+  const on = new Set(S.trkOn || []);
+  for (const k of K) {
+    if (!on.has(k.id) || k.pts.length < 2) continue;
+    L.polyline(segLL(k.pts), {color: TRK_SAVED, weight: 4, opacity: .85})
+      .bindPopup(`<b>${esc(k.name)}</b><br>${fmtDT(k.start)} · ${fmtLen(k.dist)} · ${fmtDur(k.end - k.start)}`).addTo(gTrk);
+  }
+}
+async function wakeOn() {
+  try { if (trk && !wake && !document.hidden && 'wakeLock' in navigator) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) {}
+}
+function wakeOff() { if (wake) { wake.release().catch(() => {}); wake = null; } }
+const trkSave = () => trk && put('trk', trk).catch(() => {});
+function trkAdd(f) {
+  if (!trk) return;
+  if (f.acc > TRK_ACC) { trk.skip = (trk.skip || 0) + 1; return; }
+  const last = trk.pts[trk.pts.length - 1];
+  if (last) {
+    const d = dist({lat: last[0], lng: last[1]}, f), dt = (f.t - last[2]) / 1000;
+    if (d < Math.max(3, Math.min(f.acc, 10) * .7)) return;
+    if (dt > 0 && dt < 60 && d / dt > 50 && (trk.jump = (trk.jump || 0) + 1) < 4) { trk.skip = (trk.skip || 0) + 1; return; }
+    trk.dist += d;
+  }
+  trk.jump = 0;
+  trk.pts.push([+f.lat.toFixed(7), +f.lng.toFixed(7), f.t, Math.round(f.acc)]);
+  trkDraw(); trkBtn();
+  if (Date.now() - trkSaveT > 3000) { trkSaveT = Date.now(); trkSave(); }   // 3초마다 기기에 저장(앱이 갑자기 꺼져도 남음)
+}
+async function trkStart() {
+  trk = {id: uid(), name: '', start: Date.now(), end: null, pts: [], dist: 0, skip: 0, active: true};
+  await put('trk', trk); trkSaveT = Date.now();
+  if (fix && Date.now() - fix.t < 20000) trkAdd(fix);
+  trkDraw(); trkBtn(); wakeOn();
+  if (map && fix) { map.setView([fix.lat, fix.lng], Math.max(map.getZoom(), 17)); setFollow(true); }
+  toast(fix ? '트랙 기록을 시작합니다. 기록 중에는 화면을 켜 두세요' : '트랙 기록을 시작합니다. GPS 신호를 기다리는 중입니다');
+}
+function trkStopSheet() {
+  const n = trk.pts.length;
+  openSheet(`<div class="shead"><h2>트랙 기록 중</h2><button class="x" id="tkX">닫기</button></div><div class="sbody">
+    <p style="margin-top:0">거리 <b>${fmtLen(trk.dist)}</b> · 시간 <b>${fmtDur(Date.now() - trk.start)}</b> · 점 ${n}개${trk.skip ? `<br><small style="color:var(--mut)">오차가 크거나 튄 점 ${trk.skip}개는 뺐습니다</small>` : ''}</p>
+    <label class="fld"><span>트랙 이름</span><input id="tkN" value="${esc('트랙 ' + fmtDT(trk.start))}"></label>
+    <div class="row"><button class="mbtn pri" id="tkSave">종료하고 저장</button></div>
+    <div class="row"><button class="mbtn" id="tkGo">계속 기록</button><button class="mbtn danger" id="tkDel">저장 안 하고 버리기</button></div>
+    <p class="note">저장한 트랙은 메뉴 → 트랙에서 보기·GPX 보내기·삭제를 할 수 있습니다.</p></div>`, 'trk');
+  $('#tkX').onclick = $('#tkGo').onclick = closeSheet;
+  $('#tkSave').onclick = async () => {
+    if (n < 2 && !await ask('기록된 위치가 거의 없습니다. 그래도 저장할까요?', '저장')) return;
+    const k = trk; k.name = $('#tkN').value.trim() || '트랙 ' + fmtDT(k.start); k.end = Date.now(); delete k.active; delete k.jump;
+    await put('trk', k);
+    S.trkOn = [...new Set([...(S.trkOn || []), k.id])]; saveS();
+    trk = null; trkDraw(); trkBtn(); wakeOff(); closeSheet(); await load();
+    toast(`저장했습니다 · ${k.name} (${fmtLen(k.dist)})`);
+  };
+  $('#tkDel').onclick = async () => {
+    if (!await ask('이번 트랙을 버릴까요? 되돌릴 수 없습니다.', '버리기', true)) return;
+    await del('trk', trk.id); trk = null; trkDraw(); trkBtn(); wakeOff(); closeSheet(); toast('트랙을 버렸습니다');
+  };
+}
+$('#bTrk').onclick = () => trk ? trkStopSheet() : trkStart();
+async function trkResume() {   // 기록 중 앱이 꺼졌다 다시 열리면 이어서 기록
+  const a = (await all('trk') || []).filter(k => k.active);
+  if (!a.length) return;
+  trk = a.sort((x, y) => y.start - x.start)[0]; trk.dist = trk.dist || 0;
+  trkDraw(); trkBtn(); wakeOn(); toast('끊겼던 트랙 기록을 이어갑니다');
+}
+setInterval(() => { if (trk) trkBtn(); }, 1000);
+document.addEventListener('visibilitychange', () => { if (!trk) return; if (document.hidden) trkSave(); else wakeOn(); });
+window.addEventListener('pagehide', trkSave);
+function toGPX(list) {
+  const iso = t => new Date(t).toISOString();
+  let o = '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="재선충 감염목 조사" xmlns="http://www.topografix.com/GPX/1/1">\n';
+  for (const k of list) {
+    o += `<trk><name>${esc(k.name)}</name><desc>${esc(`${fmtDT(k.start)} · ${fmtLen(k.dist)} · ${fmtDur(k.end - k.start)}`)}</desc>\n`;
+    for (const s of trkSegs(k.pts)) o += '<trkseg>\n' + s.map(p => `<trkpt lat="${p[0]}" lon="${p[1]}"><time>${iso(p[2])}</time></trkpt>`).join('\n') + '\n</trkseg>\n';
+    o += '</trk>\n';
+  }
+  return o + '</gpx>\n';
+}
+const trkFile = k => `${k ? (/^트랙/.test(k.name) ? '' : '트랙_') + k.name : '트랙_전체_' + ymd()}`.replace(/[\\/:*?"<>|\s]+/g, '_') + '.gpx';
+const pickTrks = () => { const w = ($('#exW') || {}).value; return K.filter(k => w !== 'today' || ymd(new Date(k.start)) === ymd()).sort((a, b) => a.start - b.start); };
 
 // ───────── 등록·수정 양식
 let cur = null;
@@ -934,7 +1054,7 @@ async function toXLSX(a) {
 }
 
 // CAD 도면(.dxf, AutoCAD R12) — 선택한 세계측지계 TM 좌표(m), 상태별 레이어, 한글은 CP949(국내 CAD 표준)로 기록
-const DXL = {pos: ['PWD_POSITIVE', 1], sus: ['PWD_SUSPECT', 30], neg: ['PWD_NEGATIVE', 8], done: ['PWD_CONTROLLED', 5], tgt: ['PWD_DRONE_TARGET', 6], lbl: ['PWD_LABEL', 7]};
+const DXL = {pos: ['PWD_POSITIVE', 1], sus: ['PWD_SUSPECT', 30], neg: ['PWD_NEGATIVE', 8], done: ['PWD_CONTROLLED', 5], tgt: ['PWD_DRONE_TARGET', 6], lbl: ['PWD_LABEL', 7], trk: ['PWD_TRACK', 3]};
 const dxs = s => String(s ?? '').replace(/[\r\n]+/g, ' ');
 let cpMap = null;
 function toCP949(s) {
@@ -954,7 +1074,10 @@ function toDXF(a) {
     ...T.filter(t => t.st !== '등록').map(t => ({...toTM(t.lat, t.lng), lay: DXL.tgt[0], txt: t.name, sub: t.st}))];
   // 그룹코드 10~59는 실수, 60~99(70·62 등)는 정수로 써야 CAD가 읽는다
   const o = [], g = (c, v) => o.push(String(c), typeof v === 'number' ? (c >= 10 && c < 60 ? v.toFixed(3) : String(Math.round(v))) : String(v));
-  const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+  // 트랙(이동 경로) — 내보내기 범위(전체/오늘)에 맞춰 POLYLINE으로
+  const tks = pickTrks().map(k => ({name: k.name, segs: trkSegs(k.pts).filter(s => s.length > 1).map(s => s.map(p => toTM(p[0], p[1])))})).filter(k => k.segs.length);
+  const tv = tks.flatMap(k => k.segs.flat());
+  const xs = [...pts, ...tv].map(p => p.x), ys = [...pts, ...tv].map(p => p.y);
   g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$DWGCODEPAGE'); g(3, 'ANSI_949');
   const ext = (v, f, d) => v.length ? f(...v) : d;
   g(9, '$EXTMIN'); g(10, ext(xs, Math.min, 0) - 10); g(20, ext(ys, Math.min, 0) - 10); g(9, '$EXTMAX'); g(10, ext(xs, Math.max, 0) + 10); g(20, ext(ys, Math.max, 0) + 10); g(0, 'ENDSEC');
@@ -970,6 +1093,10 @@ function toDXF(a) {
     g(0, 'CIRCLE'); g(8, p.lay); g(10, p.x); g(20, p.y); g(30, 0); g(40, 1);
     g(0, 'TEXT'); g(8, DXL.lbl[0]); g(10, p.x + 1.5); g(20, p.y + 0.3); g(30, 0); g(40, 1.2); g(1, dxs(p.txt)); g(7, 'KOR');
     if (p.sub) { g(0, 'TEXT'); g(8, DXL.lbl[0]); g(10, p.x + 1.5); g(20, p.y - 1.4); g(30, 0); g(40, 0.8); g(1, dxs(p.sub)); g(7, 'KOR'); }
+  }
+  for (const k of tks) {
+    for (const s of k.segs) { g(0, 'POLYLINE'); g(8, DXL.trk[0]); g(66, 1); g(10, 0); g(20, 0); g(30, 0); g(70, 0); for (const v of s) { g(0, 'VERTEX'); g(8, DXL.trk[0]); g(10, v.x); g(20, v.y); g(30, 0); } g(0, 'SEQEND'); g(8, DXL.trk[0]); }
+    const p0 = k.segs[0][0]; g(0, 'TEXT'); g(8, DXL.trk[0]); g(10, p0.x + 1.5); g(20, p0.y + 1.5); g(30, 0); g(40, 1.5); g(1, dxs(k.name)); g(7, 'KOR');
   }
   g(0, 'ENDSEC'); g(0, 'EOF');
   return toCP949(o.join('\r\n') + '\r\n');
@@ -1003,7 +1130,7 @@ function deliver(blob, name, note) {
 const b64 = blob => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(blob); });
 async function exportAs(kind) {
   const a = pickRecs();
-  if (!a.length && kind !== 'backup' && !(kind === 'dxf' && T.length)) return toast('내보낼 기록이 없습니다');
+  if (!a.length && kind !== 'backup' && !(kind === 'dxf' && (T.length || pickTrks().length))) return toast('내보낼 기록이 없습니다');
   const needZip = ['xlsx', 'zip'].includes(kind);
   if (needZip && !window.JSZip) return toast('압축 도구를 불러오지 못했습니다. 인터넷 연결 후 앱을 다시 열어 주세요');
   try {
@@ -1015,6 +1142,7 @@ async function exportAs(kind) {
       toast('ZIP 만드는 중…');
       const z = new JSZip();
       z.file(fname('xlsx'), await toXLSX(a)); z.file(fname('csv'), toCSV(a)); z.file(fname('geojson'), toGeo(a)); z.file(fname('dxf'), toDXF(a));
+      const tk = pickTrks(); if (tk.length) z.file(fname('gpx').replace('감염목조사', '트랙'), toGPX(tk));
       let n = 0;
       for (const r of a) (await photosOf(r.id)).forEach((p, i) => { n++; z.file(`사진/${(r.tag || r.no).replace(/[\\/:*?"<>|]/g, '_')}_${r.no}_${i + 1}.jpg`, p.blob); });
       return deliver(await z.generateAsync({type: 'blob', mimeType: 'application/zip'}), fname('zip'), `엑셀·CSV·DXF·GeoJSON + 사진 ${n}장`);
@@ -1022,8 +1150,8 @@ async function exportAs(kind) {
     if (kind === 'backup') {
       toast('백업 파일 만드는 중…');
       const ph = await all('photo');
-      const out = {app: 'pwd-survey', v: 1, at: Date.now(), records: R, targets: T, photos: await Promise.all(ph.map(async p => ({id: p.id, rec: p.rec, takenAt: p.takenAt, data: await b64(p.blob)})))};
-      return deliver(new Blob([JSON.stringify(out)], {type: 'application/json'}), `감염목조사_백업_${ymd().replace(/-/g, '')}.json`, `기록 ${R.length}건 · 사진 ${ph.length}장`);
+      const out = {app: 'pwd-survey', v: 1, at: Date.now(), records: R, targets: T, tracks: K, photos: await Promise.all(ph.map(async p => ({id: p.id, rec: p.rec, takenAt: p.takenAt, data: await b64(p.blob)})))};
+      return deliver(new Blob([JSON.stringify(out)], {type: 'application/json'}), `감염목조사_백업_${ymd().replace(/-/g, '')}.json`, `기록 ${R.length}건 · 사진 ${ph.length}장${K.length ? ` · 트랙 ${K.length}개` : ''}`);
     }
   } catch (e) { toast('파일을 만들지 못했습니다: ' + e.message); }
 }
@@ -1091,11 +1219,12 @@ async function importTargets(file) {
 async function restore(file) {
   let d; try { d = JSON.parse(await readText(file)); } catch (e) { return toast('백업 파일을 읽지 못했습니다'); }
   if (!d || d.app !== 'pwd-survey') return toast('이 앱의 백업 파일이 아닙니다');
-  d.records = d.records || []; d.photos = d.photos || []; d.targets = d.targets || [];
-  if (!await ask(`기록 ${d.records.length}건, 사진 ${d.photos.length}장, 예찰 대상 ${d.targets.length}곳을 불러옵니다.\n같은 기록은 백업 내용으로 덮어씁니다.`, '불러오기')) return;
+  d.records = d.records || []; d.photos = d.photos || []; d.targets = d.targets || []; d.tracks = d.tracks || [];
+  if (!await ask(`기록 ${d.records.length}건, 사진 ${d.photos.length}장, 예찰 대상 ${d.targets.length}곳${d.tracks.length ? `, 트랙 ${d.tracks.length}개` : ''}을 불러옵니다.\n같은 기록은 백업 내용으로 덮어씁니다.`, '불러오기')) return;
   for (const p of d.photos) await put('photo', {id: p.id, rec: p.rec, takenAt: p.takenAt, blob: await (await fetch(p.data)).blob()});
   for (const r of d.records) await put('rec', r);
   for (const t of d.targets) await put('tgt', t);
+  for (const k of d.tracks) await put('trk', k);
   await load(); closeSheet(); toast('백업을 불러왔습니다');
 }
 
@@ -1115,6 +1244,11 @@ $('#bMenu').onclick = async () => {
       <div class="row"><button class="mbtn" data-ex="csv">CSV</button><button class="mbtn" data-ex="geo">QGIS용 GeoJSON</button></div>
       <div class="row"><button class="mbtn" data-ex="zip">전체 묶음 ZIP (사진 포함)</button><button class="mbtn" data-ex="backup">백업 (JSON)</button></div>
       <p class="note">파일을 만든 뒤 <b>카카오톡·메일 등으로 보내기</b> 또는 <b>기기에 저장</b>을 고릅니다. X·Y 좌표는 <b>${esc(crsName())}</b>로 나갑니다(아래 설정에서 변경).</p></div>
+    <div class="mgrp"><h3>트랙 (이동 경로)</h3>
+      ${K.length ? [...K].sort((a, b) => b.start - a.start).map(k => `<div class="trow"><label><input type="checkbox" data-tv="${k.id}"${(S.trkOn || []).includes(k.id) ? ' checked' : ''}><span><b>${esc(k.name)}</b><small>${fmtDT(k.start)} · ${fmtLen(k.dist)} · ${fmtDur(k.end - k.start)}</small></span></label><button data-tz="${k.id}">지도</button><button data-tg="${k.id}">GPX</button><button data-td="${k.id}" class="danger">삭제</button></div>`).join('')
+        : '<p class="note">저장된 트랙이 없습니다. 지도 왼쪽 위 <b>[트랙 기록]</b>을 누르면 기록을 시작합니다.</p>'}
+      ${K.length > 1 ? '<div class="row" style="margin-top:8px"><button class="mbtn" id="tgAll">모든 트랙을 GPX 한 파일로 보내기</button></div>' : ''}
+      ${K.length ? '<p class="note">체크한 트랙만 지도에 보라색 선으로 보입니다. GPX는 QGIS·구글어스·등산 앱에서 열립니다. DXF·ZIP·백업에도 트랙이 들어갑니다.</p>' : ''}</div>
     <div class="mgrp"><h3>가져오기</h3>
       <label class="mbtn btn">드론·항공 예찰 좌표 불러오기 (CSV·GeoJSON)<input type="file" id="imT" accept=".csv,.txt,.geojson,.json" hidden></label>
       <p class="note">열 이름에 위도/경도 또는 X/Y가 있으면 됩니다. X/Y는 아래 설정의 좌표계(지금: ${esc(CRSS[crsCode()].n)})로 읽고, 100만 이상 큰 값은 UTM-K로 읽습니다. 엑셀에서 저장한 CSV도 그대로 읽습니다.</p>
@@ -1145,21 +1279,36 @@ $('#bMenu').onclick = async () => {
     try { const a = await lookupAddr(p.lat, p.lng); toast(a ? `정상: ${addrText(a)}${a.jimok ? ' (' + a.jimok + ')' : ''}` : '키 정상 (이 위치에는 필지가 없습니다)'); }
     catch (e) { toast(`키 오류: ${e.message}`); }
   };
+  const kOf = id => K.find(k => k.id === id);
+  document.querySelectorAll('[data-tv]').forEach(c => c.onchange = () => {
+    const s = new Set(S.trkOn || []); c.checked ? s.add(c.dataset.tv) : s.delete(c.dataset.tv); S.trkOn = [...s]; saveS(); drawTracks();
+  });
+  document.querySelectorAll('[data-tz]').forEach(b => b.onclick = () => {
+    const k = kOf(b.dataset.tz); if (!k || !map || !k.pts.length) return;
+    S.trkOn = [...new Set([...(S.trkOn || []), k.id])]; saveS(); drawTracks(); closeSheet(); showView('map'); setFollow(false);
+    map.fitBounds(k.pts.map(p => [p[0], p[1]]), {padding: [40, 40], maxZoom: 18});
+  });
+  document.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => { const k = kOf(b.dataset.tg); k && deliver(new Blob([toGPX([k])], {type: 'application/gpx+xml'}), trkFile(k), `${fmtLen(k.dist)} · 점 ${k.pts.length}개`); });
+  document.querySelectorAll('[data-td]').forEach(b => b.onclick = async () => {
+    const k = kOf(b.dataset.td); if (!k || !await ask(`'${k.name}' 트랙을 삭제할까요?\n되돌릴 수 없습니다.`, '삭제', true)) return;
+    await del('trk', k.id); S.trkOn = (S.trkOn || []).filter(i => i !== k.id); saveS(); await load(); $('#bMenu').onclick();
+  });
+  if ($('#tgAll')) $('#tgAll').onclick = () => { const a = [...K].sort((x, y) => x.start - y.start); deliver(new Blob([toGPX(a)], {type: 'application/gpx+xml'}), trkFile(null), `트랙 ${a.length}개`); };
   $('#imT').onchange = e => e.target.files[0] && importTargets(e.target.files[0]);
   $('#imB').onchange = e => e.target.files[0] && restore(e.target.files[0]);
   if ($('#tClr')) $('#tClr').onclick = async () => { if (await ask('불러온 예찰 대상 좌표를 모두 지울까요?\n(등록한 감염목 기록은 남습니다)', '지우기', true)) { await clr('tgt'); await load(); closeSheet(); } };
   if ($('#bInst')) $('#bInst').onclick = () => { installEv.prompt(); installEv = null; closeSheet(); };
   $('#bWipe').onclick = async () => {
-    if (!await ask(`감염목 기록 ${R.length}건과 사진, 예찰 대상을 모두 삭제합니다.\n되돌릴 수 없습니다. 먼저 백업하셨나요?`, '모두 삭제', true)) return;
+    if (!await ask(`감염목 기록 ${R.length}건과 사진, 예찰 대상, 저장한 트랙을 모두 삭제합니다.\n되돌릴 수 없습니다. 먼저 백업하셨나요?`, '모두 삭제', true)) return;
     if (!await ask('정말 삭제할까요? 마지막 확인입니다.', '삭제', true)) return;
-    await clr('rec'); await clr('photo'); await clr('tgt'); await load(); closeSheet(); toast('모든 기록을 삭제했습니다');
+    await clr('rec'); await clr('photo'); await clr('tgt'); for (const k of K) await del('trk', k.id); S.trkOn = []; saveS(); await load(); closeSheet(); toast('모든 기록을 삭제했습니다');
   };
 };
 
 // ───────── 갱신·시작
 function refresh() {
   $('#cnt').textContent = R.length ? `${R.length}본` : '';
-  drawMarks();
+  drawMarks(); drawTracks();
   if (view === 'list') renderList();
   if (view === 'stat') renderStat();
 }
@@ -1258,7 +1407,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && Da
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 setTimeout(() => { checkUpdate(false); if (navigator.onLine) fetch('사용법.md').catch(() => {}); }, 5000);   // 사용법도 미리 저장해 오프라인에서 열리게
-load().then(() => setTimeout(() => fillPending(), 4000)).catch(() => toast('저장소를 열 수 없습니다 (사생활 보호 모드인지 확인하세요)'));
+load().then(() => { trkResume(); setTimeout(() => fillPending(), 4000); }).catch(() => toast('저장소를 열 수 없습니다 (사생활 보호 모드인지 확인하세요)'));
 startGps();
 }
 </script>
